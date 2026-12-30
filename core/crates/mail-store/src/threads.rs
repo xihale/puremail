@@ -604,104 +604,21 @@ impl CursorPos {
     }
 }
 
-fn cursor_and_order(
-    scope: ThreadScope,
-    sort_order: ThreadSortOrder,
-    cursor_pos: &CursorPos,
-    values: &mut Vec<Box<dyn ToSql>>,
-) -> (String, String) {
-    if scope == ThreadScope::Snoozed {
-        let cursor_clause = match cursor_pos {
-            CursorPos::Timestamp { .. } => {
-                "(mt.remind_at > ?2 OR (mt.remind_at = ?2 AND mt.rowid > ?3))".to_owned()
-            }
-            _ => "1".to_owned(),
-        };
-        return (
-            cursor_clause,
-            "ORDER BY mt.remind_at ASC, mt.rowid ASC".to_owned(),
-        );
-    }
+const THREADED_SUMMARY_COLUMNS: &str = "mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+           mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
+           mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals";
 
-    match sort_order {
-        ThreadSortOrder::NewestFirst => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::Timestamp { .. } => {
-                    "(mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))"
-                        .to_owned()
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                "ORDER BY mt.last_received_at DESC, mt.rowid DESC".to_owned(),
-            )
-        }
-        ThreadSortOrder::OldestFirst => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::Timestamp { .. } => {
-                    "(mt.last_received_at > ?2 OR (mt.last_received_at = ?2 AND mt.rowid > ?3))"
-                        .to_owned()
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                "ORDER BY mt.last_received_at ASC, mt.rowid ASC".to_owned(),
-            )
-        }
-        ThreadSortOrder::UnreadFirst => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::FlaggedBucket { bucket, .. } => {
-                    let p_bucket = values.len() + 1;
-                    values.push(Box::new(*bucket));
-                    format!(
-                        "((mt.unread_count > 0) < ?{p_bucket} OR ((mt.unread_count > 0) = ?{p_bucket} AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))))"
-                    )
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                "ORDER BY (mt.unread_count > 0) DESC, mt.last_received_at DESC, mt.rowid DESC"
-                    .to_owned(),
-            )
-        }
-        ThreadSortOrder::StarredFirst => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::FlaggedBucket { bucket, .. } => {
-                    let p_bucket = values.len() + 1;
-                    values.push(Box::new(*bucket));
-                    format!(
-                        "((mt.is_flagged != 0) < ?{p_bucket} OR ((mt.is_flagged != 0) = ?{p_bucket} AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))))"
-                    )
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                "ORDER BY (mt.is_flagged != 0) DESC, mt.last_received_at DESC, mt.rowid DESC"
-                    .to_owned(),
-            )
-        }
-        ThreadSortOrder::SenderAsc => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::Sender { sender, .. } => {
-                    let p_sender = values.len() + 1;
-                    values.push(Box::new(sender.clone()));
-                    format!(
-                        "({SENDER_SORT_EXPR} > ?{p_sender} OR ({SENDER_SORT_EXPR} = ?{p_sender} AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))))"
-                    )
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                format!("ORDER BY {SENDER_SORT_EXPR} ASC, mt.last_received_at DESC, mt.rowid DESC"),
-            )
-        }
-    }
-}
+const UNTHREADED_SUMMARY_COLUMNS: &str = "e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
+           em.is_pinned, em.pinned_at, em.is_muted, e.has_attachment, em.effective_ts,
+           COALESCE(e.category, 0),
+           CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
+           CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
+           CASE
+             WHEN r.surfaced_at IS NULL THEN r.kind
+             WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN r.kind
+             ELSE NULL
+           END,
+           COALESCE(e.bypass_signals, 0) | (CASE WHEN em.is_flagged != 0 OR em.is_answered != 0 THEN 16 ELSE 0 END)";
 
 #[derive(Clone, Copy)]
 enum QueryGrouping {
@@ -709,7 +626,7 @@ enum QueryGrouping {
     Unthreaded,
 }
 
-struct FilterColumns {
+struct GroupingDescriptor {
     unread: &'static str,
     flagged: &'static str,
     account_id: &'static str,
@@ -718,31 +635,69 @@ struct FilterColumns {
     since_ts: &'static str,
     thread_id: &'static str,
     category: &'static str,
+    row_id: &'static str,
+    sort_row_id: &'static str,
+    snoozed_ts: &'static str,
+    flagged_bucket: &'static str,
+    cursor_ts_lt: &'static str,
+    cursor_ts_gt: &'static str,
+    summary_columns: &'static str,
+    from_table: &'static str,
+    joins: &'static str,
+    mailbox_join: &'static str,
+    pinned_predicate: &'static str,
+    pinned_order: &'static str,
 }
 
-const THREADED_FILTER_COLUMNS: FilterColumns = FilterColumns {
-    unread: "mt.unread_count > 0",
-    flagged: "mt.is_flagged",
-    account_id: "mt.account_id",
-    pinned: "mt.is_pinned",
-    has_attachment: "mt.has_attachment",
-    since_ts: "mt.last_received_at",
-    thread_id: "mt.thread_id",
-    category: "mt.category",
-};
-
-const UNTHREADED_FILTER_COLUMNS: FilterColumns = FilterColumns {
-    unread: "em.is_seen = 0",
-    flagged: "em.is_flagged != 0",
-    account_id: "e.account_id",
-    pinned: "em.is_pinned != 0",
-    has_attachment: "e.has_attachment != 0",
-    since_ts: "em.effective_ts",
-    thread_id: "e.thread_id",
-    category: "COALESCE(e.category, 0)",
-};
-
 impl QueryGrouping {
+    const THREADED: GroupingDescriptor = GroupingDescriptor {
+        unread: "mt.unread_count > 0",
+        flagged: "mt.is_flagged",
+        account_id: "mt.account_id",
+        pinned: "mt.is_pinned",
+        has_attachment: "mt.has_attachment",
+        since_ts: "mt.last_received_at",
+        thread_id: "mt.thread_id",
+        category: "mt.category",
+        row_id: "mt.rowid",
+        sort_row_id: "mt.rowid",
+        snoozed_ts: "mt.remind_at",
+        flagged_bucket: "mt.is_flagged != 0",
+        cursor_ts_lt: "(mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))",
+        cursor_ts_gt: "(mt.last_received_at > ?2 OR (mt.last_received_at = ?2 AND mt.rowid > ?3))",
+        summary_columns: THREADED_SUMMARY_COLUMNS,
+        from_table: "mailbox_thread mt",
+        joins: "JOIN email e ON e.id = mt.latest_email_id
+         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id",
+        mailbox_join: "\n         JOIN mailbox m ON m.id = mt.mailbox_id",
+        pinned_predicate: "mt.unified = 1 AND mt.is_pinned = 1",
+        pinned_order: "mt.pinned_at DESC, mt.rowid DESC",
+    };
+
+    const UNTHREADED: GroupingDescriptor = GroupingDescriptor {
+        unread: "em.is_seen = 0",
+        flagged: "em.is_flagged != 0",
+        account_id: "e.account_id",
+        pinned: "em.is_pinned != 0",
+        has_attachment: "e.has_attachment != 0",
+        since_ts: "em.effective_ts",
+        thread_id: "e.thread_id",
+        category: "COALESCE(e.category, 0)",
+        row_id: "e.id",
+        sort_row_id: "em.email_id",
+        snoozed_ts: "r.remind_at",
+        flagged_bucket: "em.is_flagged != 0",
+        cursor_ts_lt: "(em.effective_ts, em.email_id) < (?2, ?3)",
+        cursor_ts_gt: "(em.effective_ts, em.email_id) > (?2, ?3)",
+        summary_columns: UNTHREADED_SUMMARY_COLUMNS,
+        from_table: "email_mailbox em",
+        joins: "JOIN email e ON e.id = em.email_id
+         LEFT JOIN reminder r ON r.email_id = e.id",
+        mailbox_join: "\n         CROSS JOIN mailbox m ON m.id = em.mailbox_id",
+        pinned_predicate: "em.unified = 1 AND em.is_pinned = 1",
+        pinned_order: "em.pinned_at DESC, em.email_id DESC",
+    };
+
     fn from_grouped(group_by_thread: bool) -> Self {
         if group_by_thread {
             Self::Threaded
@@ -751,10 +706,24 @@ impl QueryGrouping {
         }
     }
 
-    fn filter_columns(self) -> &'static FilterColumns {
+    fn descriptor(self) -> &'static GroupingDescriptor {
         match self {
-            Self::Threaded => &THREADED_FILTER_COLUMNS,
-            Self::Unthreaded => &UNTHREADED_FILTER_COLUMNS,
+            Self::Threaded => &Self::THREADED,
+            Self::Unthreaded => &Self::UNTHREADED,
+        }
+    }
+
+    fn scope_predicate(self, scope: ThreadScope) -> (&'static str, i64) {
+        match self {
+            Self::Threaded => scope_predicate(scope),
+            Self::Unthreaded => unthreaded_scope_predicate(scope),
+        }
+    }
+
+    fn scope_requires_mailbox_join(self, scope: ThreadScope) -> bool {
+        match self {
+            Self::Threaded => scope_requires_mailbox_join(scope),
+            Self::Unthreaded => unthreaded_scope_requires_mailbox_join(scope),
         }
     }
 
@@ -771,6 +740,114 @@ impl QueryGrouping {
            WHERE a.id = e.account_id
              AND lower(json_extract(j.value, '$.email')) = lower(a.email))"
             ),
+        }
+    }
+}
+
+fn cursor_and_order(
+    grouping: QueryGrouping,
+    scope: ThreadScope,
+    sort_order: ThreadSortOrder,
+    cursor_pos: &CursorPos,
+    values: &mut Vec<Box<dyn ToSql>>,
+) -> (String, String) {
+    let d = grouping.descriptor();
+    if scope == ThreadScope::Snoozed {
+        let cursor_clause = match cursor_pos {
+            CursorPos::Timestamp { .. } => {
+                format!(
+                    "({0} > ?2 OR ({0} = ?2 AND {1} > ?3))",
+                    d.snoozed_ts, d.row_id
+                )
+            }
+            _ => "1".to_owned(),
+        };
+        return (
+            cursor_clause,
+            format!("ORDER BY {} ASC, {} ASC", d.snoozed_ts, d.row_id),
+        );
+    }
+
+    match sort_order {
+        ThreadSortOrder::NewestFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::Timestamp { .. } => d.cursor_ts_lt.to_owned(),
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                format!("ORDER BY {} DESC, {} DESC", d.since_ts, d.sort_row_id),
+            )
+        }
+        ThreadSortOrder::OldestFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::Timestamp { .. } => d.cursor_ts_gt.to_owned(),
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                format!("ORDER BY {} ASC, {} ASC", d.since_ts, d.sort_row_id),
+            )
+        }
+        ThreadSortOrder::UnreadFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::FlaggedBucket { bucket, .. } => {
+                    let p_bucket = values.len() + 1;
+                    values.push(Box::new(*bucket));
+                    format!(
+                        "(({0}) < ?{p_bucket} OR (({0}) = ?{p_bucket} AND {1}))",
+                        d.unread, d.cursor_ts_lt
+                    )
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                format!(
+                    "ORDER BY ({}) DESC, {} DESC, {} DESC",
+                    d.unread, d.since_ts, d.sort_row_id
+                ),
+            )
+        }
+        ThreadSortOrder::StarredFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::FlaggedBucket { bucket, .. } => {
+                    let p_bucket = values.len() + 1;
+                    values.push(Box::new(*bucket));
+                    format!(
+                        "(({0}) < ?{p_bucket} OR (({0}) = ?{p_bucket} AND {1}))",
+                        d.flagged_bucket, d.cursor_ts_lt
+                    )
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                format!(
+                    "ORDER BY ({}) DESC, {} DESC, {} DESC",
+                    d.flagged_bucket, d.since_ts, d.sort_row_id
+                ),
+            )
+        }
+        ThreadSortOrder::SenderAsc => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::Sender { sender, .. } => {
+                    let p_sender = values.len() + 1;
+                    values.push(Box::new(sender.clone()));
+                    format!(
+                        "({SENDER_SORT_EXPR} > ?{p_sender} OR ({SENDER_SORT_EXPR} = ?{p_sender} AND {}))",
+                        d.cursor_ts_lt
+                    )
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                format!(
+                    "ORDER BY {SENDER_SORT_EXPR} ASC, {} DESC, {} DESC",
+                    d.since_ts, d.sort_row_id
+                ),
+            )
         }
     }
 }
@@ -793,7 +870,7 @@ fn build_filter_sql(
     filter: &ThreadFilter,
     values: &mut Vec<Box<dyn ToSql>>,
 ) -> String {
-    let cols = grouping.filter_columns();
+    let cols = grouping.descriptor();
     let any =
         |clauses: Vec<String>| (!clauses.is_empty()).then(|| format!("({})", clauses.join(" OR ")));
     let include = any([
@@ -889,140 +966,44 @@ fn unthreaded_scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
     }
 }
 
-fn unthreaded_cursor_and_order(
+fn build_list_query(
+    grouping: QueryGrouping,
     scope: ThreadScope,
-    sort_order: ThreadSortOrder,
+    filter: &ThreadFilter,
+    category: Option<Category>,
     cursor_pos: &CursorPos,
-    values: &mut Vec<Box<dyn ToSql>>,
-) -> (String, String) {
-    if scope == ThreadScope::Snoozed {
-        let cursor_clause = match cursor_pos {
-            CursorPos::Timestamp { .. } => {
-                "(r.remind_at > ?2 OR (r.remind_at = ?2 AND e.id > ?3))".to_owned()
-            }
-            _ => "1".to_owned(),
+    limit: u32,
+    extra_columns: &[&str],
+) -> (String, Vec<Box<dyn ToSql>>) {
+    let d = grouping.descriptor();
+    let sort_order = effective_sort_order(scope, filter);
+    let (scope_filter, scope_value) = grouping.scope_predicate(scope);
+    let (cursor_ts, cursor_row_id) = cursor_pos.ts_and_row_id();
+    let mut values: Vec<Box<dyn ToSql>> = vec![
+        Box::new(scope_value),
+        Box::new(cursor_ts),
+        Box::new(cursor_row_id),
+        Box::new(limit),
+    ];
+    let category_sql = match category {
+        Some(category) => {
+            let idx = values.len() + 1;
+            values.push(Box::new(category.code()));
+            format!("\n               AND {} = ?{idx}", d.category)
+        }
+        None => String::new(),
+    };
+    let filter_sql = build_filter_sql(grouping, filter, &mut values);
+    let (cursor_clause, order_clause) =
+        cursor_and_order(grouping, scope, sort_order, cursor_pos, &mut values);
+    let pinned_exclusion_sql =
+        if !filter.pinned && matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_)) {
+            format!("\n               AND NOT ({})", d.pinned_predicate)
+        } else {
+            String::new()
         };
-        return (
-            cursor_clause,
-            "ORDER BY r.remind_at ASC, e.id ASC".to_owned(),
-        );
-    }
-
-    match sort_order {
-        ThreadSortOrder::NewestFirst => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::Timestamp { .. } => {
-                    "(em.effective_ts, em.email_id) < (?2, ?3)".to_owned()
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                "ORDER BY em.effective_ts DESC, em.email_id DESC".to_owned(),
-            )
-        }
-        ThreadSortOrder::OldestFirst => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::Timestamp { .. } => {
-                    "(em.effective_ts, em.email_id) > (?2, ?3)".to_owned()
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                "ORDER BY em.effective_ts ASC, em.email_id ASC".to_owned(),
-            )
-        }
-        ThreadSortOrder::UnreadFirst => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::FlaggedBucket { bucket, .. } => {
-                    let p_bucket = values.len() + 1;
-                    values.push(Box::new(*bucket));
-                    format!(
-                        "((em.is_seen = 0) < ?{p_bucket} OR ((em.is_seen = 0) = ?{p_bucket} AND (em.effective_ts, em.email_id) < (?2, ?3)))"
-                    )
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                "ORDER BY (em.is_seen = 0) DESC, em.effective_ts DESC, em.email_id DESC".to_owned(),
-            )
-        }
-        ThreadSortOrder::StarredFirst => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::FlaggedBucket { bucket, .. } => {
-                    let p_bucket = values.len() + 1;
-                    values.push(Box::new(*bucket));
-                    format!(
-                        "((em.is_flagged != 0) < ?{p_bucket} OR ((em.is_flagged != 0) = ?{p_bucket} AND (em.effective_ts, em.email_id) < (?2, ?3)))"
-                    )
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                "ORDER BY (em.is_flagged != 0) DESC, em.effective_ts DESC, em.email_id DESC"
-                    .to_owned(),
-            )
-        }
-        ThreadSortOrder::SenderAsc => {
-            let cursor_clause = match cursor_pos {
-                CursorPos::Sender { sender, .. } => {
-                    let p_sender = values.len() + 1;
-                    values.push(Box::new(sender.clone()));
-                    format!(
-                        "({SENDER_SORT_EXPR} > ?{p_sender} OR ({SENDER_SORT_EXPR} = ?{p_sender} AND (em.effective_ts, em.email_id) < (?2, ?3)))"
-                    )
-                }
-                _ => "1".to_owned(),
-            };
-            (
-                cursor_clause,
-                format!("ORDER BY {SENDER_SORT_EXPR} ASC, em.effective_ts DESC, em.email_id DESC"),
-            )
-        }
-    }
-}
-
-fn build_unthreaded_list_query(
-    scope: ThreadScope,
-    filter: &ThreadFilter,
-    category: Option<Category>,
-    cursor_pos: &CursorPos,
-    limit: u32,
-    extra_columns: &[&str],
-    exclude_pinned_inbox: bool,
-) -> (String, Vec<Box<dyn ToSql>>) {
-    let sort_order = effective_sort_order(scope, filter);
-    let (scope_filter, scope_value) = unthreaded_scope_predicate(scope);
-    let (cursor_ts, cursor_row_id) = cursor_pos.ts_and_row_id();
-    let mut values: Vec<Box<dyn ToSql>> = vec![
-        Box::new(scope_value),
-        Box::new(cursor_ts),
-        Box::new(cursor_row_id),
-        Box::new(limit),
-    ];
-    let category_sql = match category {
-        Some(category) => {
-            let idx = values.len() + 1;
-            values.push(Box::new(category.code()));
-            format!("\n               AND COALESCE(e.category, 0) = ?{idx}")
-        }
-        None => String::new(),
-    };
-    let filter_sql = build_filter_sql(QueryGrouping::Unthreaded, filter, &mut values);
-    let (cursor_clause, order_clause) =
-        unthreaded_cursor_and_order(scope, sort_order, cursor_pos, &mut values);
-    let pinned_exclusion_sql = if exclude_pinned_inbox
-        && matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_))
-    {
-        "\n               AND NOT (em.unified = 1 AND em.is_pinned = 1)"
-    } else {
-        ""
-    };
-    let mailbox_join_sql = if unthreaded_scope_requires_mailbox_join(scope) {
-        "\n         CROSS JOIN mailbox m ON m.id = em.mailbox_id"
+    let mailbox_join_sql = if grouping.scope_requires_mailbox_join(scope) {
+        d.mailbox_join
     } else {
         ""
     };
@@ -1032,88 +1013,18 @@ fn build_unthreaded_list_query(
         format!("{}, ", extra_columns.join(", "))
     };
     let sql = format!(
-        "SELECT e.id, e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
-           em.is_pinned, em.pinned_at, em.is_muted, e.has_attachment, em.effective_ts,
-           COALESCE(e.category, 0),
-           CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
-           CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
-           CASE
-             WHEN r.surfaced_at IS NULL THEN r.kind
-             WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN r.kind
-             ELSE NULL
-           END,
-           COALESCE(e.bypass_signals, 0) | (CASE WHEN em.is_flagged != 0 OR em.is_answered != 0 THEN 16 ELSE 0 END),
-           {extra_projection}{SCOPED_EMAIL_COLUMNS}
-         FROM email_mailbox em{mailbox_join_sql}
-         JOIN email e ON e.id = em.email_id
-         LEFT JOIN reminder r ON r.email_id = e.id
+        "SELECT {row_id}, {summary_columns}, {extra_projection}{SCOPED_EMAIL_COLUMNS}
+         FROM {from_table}{mailbox_join_sql}
+         {joins}
          WHERE {scope_filter}
            AND {filter_sql}{category_sql}{pinned_exclusion_sql}
            AND {cursor_clause}
          {order_clause}
-         LIMIT ?4"
-    );
-    (sql, values)
-}
-
-fn build_thread_list_query(
-    scope: ThreadScope,
-    filter: &ThreadFilter,
-    category: Option<Category>,
-    cursor_pos: &CursorPos,
-    limit: u32,
-    extra_columns: &[&str],
-    exclude_pinned_inbox: bool,
-) -> (String, Vec<Box<dyn ToSql>>) {
-    let sort_order = effective_sort_order(scope, filter);
-    let (scope_filter, scope_value) = scope_predicate(scope);
-    let (cursor_ts, cursor_row_id) = cursor_pos.ts_and_row_id();
-    let mut values: Vec<Box<dyn ToSql>> = vec![
-        Box::new(scope_value),
-        Box::new(cursor_ts),
-        Box::new(cursor_row_id),
-        Box::new(limit),
-    ];
-    let category_sql = match category {
-        Some(category) => {
-            let idx = values.len() + 1;
-            values.push(Box::new(category.code()));
-            format!("\n               AND mt.category = ?{idx}")
-        }
-        None => String::new(),
-    };
-    let filter_sql = build_filter_sql(QueryGrouping::Threaded, filter, &mut values);
-    let (cursor_clause, order_clause) =
-        cursor_and_order(scope, sort_order, cursor_pos, &mut values);
-    let pinned_exclusion_sql = if exclude_pinned_inbox
-        && matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_))
-    {
-        "\n               AND NOT (mt.unified = 1 AND mt.is_pinned = 1)"
-    } else {
-        ""
-    };
-    let mailbox_join_sql = if scope_requires_mailbox_join(scope) {
-        "\n         JOIN mailbox m ON m.id = mt.mailbox_id"
-    } else {
-        ""
-    };
-    let extra_projection = if extra_columns.is_empty() {
-        String::new()
-    } else {
-        format!("{}, ", extra_columns.join(", "))
-    };
-    let sql = format!(
-        "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-           mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at,
-           mt.reminded, mt.reminder_kind, mt.bypass_signals, {extra_projection}{SCOPED_EMAIL_COLUMNS}
-         FROM mailbox_thread mt{mailbox_join_sql}
-         JOIN email e ON e.id = mt.latest_email_id
-         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
-         WHERE {scope_filter}
-           AND {filter_sql}{category_sql}{pinned_exclusion_sql}
-           AND {cursor_clause}
-         {order_clause}
-         LIMIT ?4"
+         LIMIT ?4",
+        row_id = d.row_id,
+        summary_columns = d.summary_columns,
+        from_table = d.from_table,
+        joins = d.joins,
     );
     (sql, values)
 }
@@ -1139,27 +1050,15 @@ fn list_threads_query_with_grouping(
 ) -> (String, Vec<Box<dyn ToSql>>) {
     let sort_order = effective_sort_order(scope, filter);
     let cursor_pos = parse_cursor(scope, sort_order, cursor);
-    if group_by_thread {
-        build_thread_list_query(
-            scope,
-            filter,
-            category,
-            &cursor_pos,
-            limit,
-            &[],
-            !filter.pinned,
-        )
-    } else {
-        build_unthreaded_list_query(
-            scope,
-            filter,
-            category,
-            &cursor_pos,
-            limit,
-            &[],
-            !filter.pinned,
-        )
-    }
+    build_list_query(
+        QueryGrouping::from_grouped(group_by_thread),
+        scope,
+        filter,
+        category,
+        &cursor_pos,
+        limit,
+        &[],
+    )
 }
 
 fn unread_categories_query(
@@ -1242,27 +1141,15 @@ fn list_inbox_items_query_from_pos_with_grouping(
     limit: u32,
     group_by_thread: bool,
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    if group_by_thread {
-        build_thread_list_query(
-            scope,
-            filter,
-            category,
-            cursor_pos,
-            limit,
-            &["COALESCE(e.signals, 0)", "e.list_id"],
-            !filter.pinned,
-        )
-    } else {
-        build_unthreaded_list_query(
-            scope,
-            filter,
-            category,
-            cursor_pos,
-            limit,
-            &["COALESCE(e.signals, 0)", "e.list_id"],
-            !filter.pinned,
-        )
-    }
+    build_list_query(
+        QueryGrouping::from_grouped(group_by_thread),
+        scope,
+        filter,
+        category,
+        cursor_pos,
+        limit,
+        &["COALESCE(e.signals, 0)", "e.list_id"],
+    )
 }
 
 fn list_pinned_threads_query_with_grouping(
@@ -1272,10 +1159,8 @@ fn list_pinned_threads_query_with_grouping(
     group_by_thread: bool,
 ) -> (String, Vec<Box<dyn ToSql>>) {
     let grouping = QueryGrouping::from_grouped(group_by_thread);
-    let (scope_filter, scope_value) = match grouping {
-        QueryGrouping::Threaded => scope_predicate(scope),
-        QueryGrouping::Unthreaded => unthreaded_scope_predicate(scope),
-    };
+    let d = grouping.descriptor();
+    let (scope_filter, scope_value) = grouping.scope_predicate(scope);
     let mut values: Vec<Box<dyn ToSql>> = match scope {
         ThreadScope::Mailbox(_) => vec![Box::new(scope_value)],
         ThreadScope::Unified
@@ -1286,53 +1171,29 @@ fn list_pinned_threads_query_with_grouping(
         | ThreadScope::Snoozed
         | ThreadScope::Muted => Vec::new(),
     };
-    let category_col = grouping.filter_columns().category;
     let category_sql = match category {
         Some(category) => {
             let index = values.len() + 1;
             values.push(Box::new(category.code()));
-            format!("\n           AND {category_col} = ?{index}")
+            format!("\n           AND {} = ?{index}", d.category)
         }
         None => String::new(),
     };
     let filter_sql = build_filter_sql(grouping, filter, &mut values);
-    let sql = match grouping {
-        QueryGrouping::Threaded => format!(
-            "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-               mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
-               mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, {SCOPED_EMAIL_COLUMNS}
-             FROM mailbox_thread mt
-             JOIN email e ON e.id = mt.latest_email_id
-             LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
-             WHERE {scope_filter}
-               AND mt.unified = 1
-               AND mt.is_pinned = 1
-               AND {filter_sql}{category_sql}
-             ORDER BY mt.pinned_at DESC, mt.rowid DESC"
-        ),
-        QueryGrouping::Unthreaded => format!(
-            "SELECT e.thread_id, em.mailbox_id, 1, (1 - em.is_seen), em.is_flagged,
-               em.is_pinned, em.pinned_at, em.is_muted, e.has_attachment,
-               em.effective_ts, COALESCE(e.category, 0),
-               CASE WHEN r.surfaced_at IS NULL THEN r.remind_at ELSE NULL END,
-               CASE WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN 1 ELSE 0 END,
-               CASE
-                 WHEN r.surfaced_at IS NULL THEN r.kind
-                 WHEN r.surfaced_at IS NOT NULL AND (r.kind = 'follow_up' OR em.is_seen = 0) THEN r.kind
-                 ELSE NULL
-               END,
-               COALESCE(e.bypass_signals, 0) | (CASE WHEN em.is_flagged != 0 OR em.is_answered != 0 THEN 16 ELSE 0 END),
-               {SCOPED_EMAIL_COLUMNS}
-             FROM email_mailbox em
-             JOIN email e ON e.id = em.email_id
-             LEFT JOIN reminder r ON r.email_id = e.id
-             WHERE {scope_filter}
-               AND em.unified = 1
-               AND em.is_pinned = 1
-               AND {filter_sql}{category_sql}
-             ORDER BY em.pinned_at DESC, em.email_id DESC"
-        ),
-    };
+    let sql = format!(
+        "SELECT {summary_columns}, {SCOPED_EMAIL_COLUMNS}
+         FROM {from_table}
+         {joins}
+         WHERE {scope_filter}
+           AND {pinned_predicate}
+           AND {filter_sql}{category_sql}
+         ORDER BY {pinned_order}",
+        summary_columns = d.summary_columns,
+        from_table = d.from_table,
+        joins = d.joins,
+        pinned_predicate = d.pinned_predicate,
+        pinned_order = d.pinned_order,
+    );
     (sql, values)
 }
 
@@ -1586,9 +1447,7 @@ impl Store {
                 None => String::new(),
             };
             let sql = format!(
-                "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-                   mt.is_pinned, mt.pinned_at, mt.is_muted, mt.has_attachment, mt.last_received_at, mt.category,
-                   mt.remind_at, mt.reminded, mt.reminder_kind, mt.bypass_signals, mt.unified, {SCOPED_EMAIL_COLUMNS}
+                "SELECT {THREADED_SUMMARY_COLUMNS}, mt.unified, {SCOPED_EMAIL_COLUMNS}
                  FROM mailbox_thread mt
                  JOIN mailbox m ON m.id = mt.mailbox_id
                  JOIN email e ON e.id = mt.latest_email_id
