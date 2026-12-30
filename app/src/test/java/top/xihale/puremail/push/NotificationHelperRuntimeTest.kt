@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -651,5 +652,23 @@ class NotificationHelperRuntimeTest {
         assertEquals(NotificationCompat.VISIBILITY_PRIVATE, posted.visibility)
         assertNotNull(posted.publicVersion)
         assertEquals(NotificationHelper.CHANNEL_REMINDERS, posted.publicVersion.channelId)
+    }
+
+    @Test
+    fun ensureChannels_registersPushServiceChannelWithLocalizedResourceName() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val nm = app.getSystemService(NotificationManager::class.java)
+        val helper = NotificationHelper(app)
+
+        // Legacy Expo keys left in SharedPreferences must not override Android string resources.
+        app
+            .getSharedPreferences("mail-push", Application.MODE_PRIVATE)
+            .edit { putString("channelName", "Legacy Expo Channel") }
+
+        helper.ensureChannels()
+
+        val channel = nm.getNotificationChannel(NotificationHelper.CHANNEL_PUSH_SERVICE)
+        assertNotNull(channel)
+        assertEquals(app.getString(R.string.channel_push_service_name), channel.name.toString())
     }
 }

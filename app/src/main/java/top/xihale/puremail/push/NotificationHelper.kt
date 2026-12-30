@@ -54,7 +54,7 @@ class NotificationHelper(
         val pushServiceChannel =
             NotificationChannel(
                 CHANNEL_PUSH_SERVICE,
-                PushPreferences.channelName(appContext),
+                appContext.getString(R.string.channel_push_service_name),
                 NotificationManager.IMPORTANCE_MIN,
             ).apply {
                 description = appContext.getString(R.string.channel_push_service_description)
