@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +45,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -52,8 +55,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +76,7 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -985,6 +991,13 @@ fun ReadingSettingsScreen(
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState()),
         ) {
+            SectionHeader(stringResource(R.string.settings_reading_section_typography))
+            ReadingTextSizeCard(
+                scalePercent = settings.readingTextScalePercent,
+                hapticsEnabled = settings.hapticsEnabled,
+                onScaleChange = viewModel::setReadingTextScalePercent,
+            )
+
             SectionHeader(stringResource(R.string.settings_reading_section_privacy))
             SectionCard(
                 itemCount = 2,
@@ -1090,6 +1103,232 @@ fun ReadingSettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+internal fun ReadingTextSizeCard(
+    scalePercent: Int,
+    hapticsEnabled: Boolean,
+    onScaleChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val presets = SettingsRepository.READING_TEXT_SCALE_PRESETS
+    val clampedPercent = SettingsRepository.clampReadingTextScalePercent(scalePercent)
+    val multiplier = SettingsRepository.readingTextScaleMultiplier(clampedPercent)
+    val nearestPresetIndex =
+        remember(clampedPercent) {
+            presets.indices.minByOrNull { kotlin.math.abs(presets[it] - clampedPercent) } ?: 1
+        }
+    val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
+    val sliderState =
+        rememberSliderState(
+            value = nearestPresetIndex.toFloat(),
+            steps = presets.size - 2,
+            trackRange = 0f..presets.lastIndex.toFloat(),
+        )
+    LaunchedEffect(nearestPresetIndex) {
+        val target = nearestPresetIndex.toFloat()
+        if (sliderState.value != target) {
+            sliderState.value = target
+        }
+    }
+    val sliderCd = stringResource(R.string.settings_reading_text_size_slider_cd, clampedPercent)
+    val scheme = MaterialTheme.colorScheme
+
+    SectionCard(
+        itemCount = 1,
+        modifier = modifier,
+        containerColor = scheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(OpenMailboxSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_reading_text_size_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_reading_text_size_percent, clampedPercent),
+                        style =
+                            MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        color = scheme.primary,
+                    )
+                    TextButton(
+                        onClick = {
+                            if (clampedPercent != SettingsRepository.DEFAULT_READING_TEXT_SCALE_PERCENT) {
+                                haptics.segmentTick()
+                                onScaleChange(SettingsRepository.DEFAULT_READING_TEXT_SCALE_PERCENT)
+                            }
+                        },
+                        enabled = clampedPercent != SettingsRepository.DEFAULT_READING_TEXT_SCALE_PERCENT,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_reading_text_size_reset),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+            ) {
+                Text(
+                    text = "A",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+                Slider(
+                    state = sliderState,
+                    onValueChange = { raw ->
+                        val nextIndex =
+                            kotlin.math
+                                .round(raw)
+                                .toInt()
+                                .coerceIn(0, presets.lastIndex)
+                        val nextPercent = presets[nextIndex]
+                        if (nextPercent != clampedPercent) {
+                            haptics.segmentTick()
+                            onScaleChange(nextPercent)
+                        }
+                    },
+                    colors =
+                        SliderDefaults.colors(
+                            thumbColor = scheme.primary,
+                            activeTrackColor = scheme.primary,
+                            activeTickColor = scheme.onPrimary.copy(alpha = 0.65f),
+                            inactiveTrackColor = scheme.surfaceContainerHighest,
+                            inactiveTickColor = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        ),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .semantics { contentDescription = sliderCd },
+                )
+                Text(
+                    text = "A",
+                    style =
+                        MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
+
+            FlowRow(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            ) {
+                presets.forEach { preset ->
+                    val isSelected = clampedPercent == preset
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isSelected) scheme.primary else scheme.surfaceContainer,
+                        contentColor = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+                        modifier =
+                            Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clip(CircleShape)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        if (!isSelected) {
+                                            haptics.segmentTick()
+                                            onScaleChange(preset)
+                                        }
+                                    },
+                                ),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_reading_text_size_percent, preset),
+                                style =
+                                    MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = scheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(OpenMailboxSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_reading_text_size_preview_subject),
+                        style =
+                            MaterialTheme.typography.titleMedium.copy(
+                                fontSize = (16f * multiplier).sp,
+                                lineHeight = (22f * multiplier).sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_reading_text_size_preview_meta),
+                        style =
+                            MaterialTheme.typography.bodySmall.copy(
+                                fontSize = (13f * multiplier).sp,
+                                lineHeight = (18f * multiplier).sp,
+                            ),
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.settings_reading_text_size_preview_body),
+                        style =
+                            MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = (15.5f * multiplier).sp,
+                                lineHeight = (24f * multiplier).sp,
+                            ),
+                        color = scheme.onSurface,
+                    )
+                }
+            }
         }
     }
 }

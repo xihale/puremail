@@ -810,6 +810,8 @@
     <string name="settings_about_version_license">v%1$s · AGPL-3.0</string>
 
     <!-- Accessibility & About -->
+    <string name="settings_accessibility_section_reading">Reading</string>
+    <string name="settings_accessibility_reading_text_size_subtitle">Current: %1$d%%</string>
     <string name="settings_accessibility_section_motion">Motion &amp; touch</string>
     <string name="settings_accessibility_reduce_motion_title">Reduce motion</string>
     <string name="settings_accessibility_reduce_motion_subtitle">Calmer, shorter transitions</string>
@@ -913,6 +915,14 @@
     <string name="settings_time_format_24h">24-hour (14:30)</string>
     <string name="settings_reading_swipe_left_dialog">Swipe left action</string>
     <string name="settings_reading_swipe_right_dialog">Swipe right action</string>
+    <string name="settings_reading_section_typography">Reading typography</string>
+    <string name="settings_reading_text_size_title">Reading text size</string>
+    <string name="settings_reading_text_size_percent">%1$d%%</string>
+    <string name="settings_reading_text_size_reset">Reset</string>
+    <string name="settings_reading_text_size_slider_cd">Reading text size, %1$d percent</string>
+    <string name="settings_reading_text_size_preview_subject">Quarterly Design Review</string>
+    <string name="settings_reading_text_size_preview_meta">Clara Chen · 10:24 AM</string>
+    <string name="settings_reading_text_size_preview_body">Hi team, please review the updated reading typography notes before Thursday.</string>
     <string name="settings_reading_section_privacy">Message privacy</string>
     <string name="settings_reading_remote_images_title">Load remote images</string>
     <string name="settings_reading_remote_images_subtitle">Automatically load external images in messages</string>

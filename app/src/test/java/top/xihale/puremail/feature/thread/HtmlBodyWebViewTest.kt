@@ -748,4 +748,52 @@ class HtmlBodyWebViewTest {
         assertTrue(originalDarkDoc.contains("color-scheme: dark"))
         assertTrue(originalDarkDoc.contains("""data-om-dark="1""""))
     }
+
+    @Test
+    fun buildStyledHtmlDocument_andNormalizationJs_useRelativeTypographyWithoutFixedPxFontSizes() {
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml = "<h1>Heading</h1><p style=\"font-size:14px\">Body copy</p><code>snippet()</code>",
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = lightPalette,
+            )
+
+        val fixedPxFontSizeRegex = Regex("""font-size\s*:\s*\d+(?:\.\d+)?px\s*!important""", RegexOption.IGNORE_CASE)
+        assertFalse(
+            "Expected no fixed px !important font-size rules in styled HTML CSS",
+            fixedPxFontSizeRegex.containsMatchIn(doc),
+        )
+        assertTrue(doc.contains("font-size: 96.875%;"))
+        assertTrue(doc.contains("font-size: 1rem;"))
+        assertTrue(doc.contains("font-size: 1.35rem !important;"))
+        assertTrue(doc.contains("font-size: 1.16rem !important;"))
+        assertTrue(doc.contains("font-size: 1.03rem !important;"))
+        assertTrue(doc.contains("font-size: 0.84rem !important;"))
+        assertTrue(doc.contains("script-src 'none'"))
+        assertTrue(doc.contains("""img[src^="http://" i]"""))
+
+        assertFalse(
+            "Expected no fixed px font-size assignments in DOM normalization JS",
+            Regex("""setProperty\(\s*'font-size'\s*,\s*'\d+(?:\.\d+)?px'""").containsMatchIn(LAYOUT_NORMALIZE_AND_MEASURE_JS),
+        )
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('font-size', '1.35rem', 'important')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('font-size', '1rem', 'important')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("var rootFs = parseFloat(window.getComputedStyle(document.documentElement).fontSize)"))
+    }
+
+    @Test
+    fun readingTextScaleHelpers_scaleFontSizeAndLineHeightProportionallyAndClamp() {
+        assertEquals(15.5f, scaledReadingFontSizeSp(100).value, 0.01f)
+        assertEquals(24f, scaledReadingLineHeightSp(100).value, 0.01f)
+
+        assertEquals(15.5f * 1.3f, scaledReadingFontSizeSp(130).value, 0.01f)
+        assertEquals(24f * 1.3f, scaledReadingLineHeightSp(130).value, 0.01f)
+
+        // Clamping below 75% and above 200%
+        assertEquals(15.5f * 0.75f, scaledReadingFontSizeSp(40).value, 0.01f)
+        assertEquals(24f * 0.75f, scaledReadingLineHeightSp(40).value, 0.01f)
+        assertEquals(15.5f * 2.0f, scaledReadingFontSizeSp(300).value, 0.01f)
+        assertEquals(24f * 2.0f, scaledReadingLineHeightSp(300).value, 0.01f)
+    }
 }

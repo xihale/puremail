@@ -810,6 +810,8 @@
     <string name="settings_about_version_license">v%1$s · AGPL-3.0</string>
 
     <!-- 无障碍与关于 -->
+    <string name="settings_accessibility_section_reading">阅读</string>
+    <string name="settings_accessibility_reading_text_size_subtitle">当前：%1$d%%</string>
     <string name="settings_accessibility_section_motion">动效与触控</string>
     <string name="settings_accessibility_reduce_motion_title">减少动态效果</string>
     <string name="settings_accessibility_reduce_motion_subtitle">简化弹性过渡动画</string>
@@ -913,6 +915,14 @@
     <string name="settings_time_format_24h">24 小时制（14:30）</string>
     <string name="settings_reading_swipe_left_dialog">左滑操作</string>
     <string name="settings_reading_swipe_right_dialog">右滑操作</string>
+    <string name="settings_reading_section_typography">阅读排版</string>
+    <string name="settings_reading_text_size_title">阅读字号</string>
+    <string name="settings_reading_text_size_percent">%1$d%%</string>
+    <string name="settings_reading_text_size_reset">重置</string>
+    <string name="settings_reading_text_size_slider_cd">阅读字号，%1$d%%</string>
+    <string name="settings_reading_text_size_preview_subject">季度设计评审</string>
+    <string name="settings_reading_text_size_preview_meta">陈思琪 · 上午 10:24</string>
+    <string name="settings_reading_text_size_preview_body">大家好，请在周四前审阅更新后的阅读排版说明。</string>
     <string name="settings_reading_section_privacy">邮件隐私</string>
     <string name="settings_reading_remote_images_title">加载远程图片</string>
     <string name="settings_reading_remote_images_subtitle">自动加载邮件中的外部图片</string>

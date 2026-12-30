@@ -47,6 +47,7 @@ import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.icons.Animation
 import top.xihale.puremail.ui.icons.Code
+import top.xihale.puremail.ui.icons.FormatColorText
 import top.xihale.puremail.ui.icons.Gavel
 import top.xihale.puremail.ui.icons.Security
 import top.xihale.puremail.ui.icons.Vibration
@@ -62,6 +63,7 @@ fun AccessibilitySettingsScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenReadingTextSize: () -> Unit = {},
     viewModel: SettingsViewModel =
         viewModel(
             factory = SettingsViewModel.factory(mailRepository, settingsRepository),
@@ -93,6 +95,23 @@ fun AccessibilitySettingsScreen(
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState()),
         ) {
+            SectionHeader(stringResource(R.string.settings_accessibility_section_reading))
+            SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                SectionItem(
+                    title = stringResource(R.string.settings_reading_text_size_title),
+                    subtitle =
+                        stringResource(
+                            R.string.settings_accessibility_reading_text_size_subtitle,
+                            settings.readingTextScalePercent,
+                        ),
+                    icon = Icons.Rounded.FormatColorText,
+                    onClick = onOpenReadingTextSize,
+                )
+            }
+
             SectionHeader(stringResource(R.string.settings_accessibility_section_motion))
             SectionCard(
                 itemCount = 2,

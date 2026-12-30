@@ -381,4 +381,73 @@ class SettingsSplitAndInboxLayoutTest {
             composeRule.onNodeWithText("Unique snippet body for preview test").assertDoesNotExist()
         }
     }
+
+    @Test
+    fun readingSettings_updatesReadingTextScalePreviewAndResetsToDefault() {
+        val (repo, settings) = createRepoAndSettings()
+        val vm = SettingsViewModel(repo, settings)
+
+        composeRule.setContent {
+            MaterialTheme {
+                ReadingSettingsScreen(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    onNavigateBack = {},
+                    viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val title = context.getString(R.string.settings_reading_text_size_title)
+        val resetLabel = context.getString(R.string.settings_reading_text_size_reset)
+        val previewBody = context.getString(R.string.settings_reading_text_size_preview_body)
+        val preset130 = context.getString(R.string.settings_reading_text_size_percent, 130)
+        val preset200 = context.getString(R.string.settings_reading_text_size_percent, 200)
+
+        composeRule.onNodeWithText(title).assertIsDisplayed()
+        composeRule.onNodeWithText(previewBody).assertIsDisplayed()
+        assertEquals(100, settings.settings.value.readingTextScalePercent)
+
+        composeRule.onNodeWithText(preset130).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(130, settings.settings.value.readingTextScalePercent)
+
+        composeRule.onNodeWithText(preset200).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(200, settings.settings.value.readingTextScalePercent)
+
+        composeRule.onNodeWithText(resetLabel).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(100, settings.settings.value.readingTextScalePercent)
+    }
+
+    @Test
+    fun accessibilitySettings_showsCurrentReadingTextScaleAndOpensControl() {
+        val (repo, settings) = createRepoAndSettings()
+        runBlocking { settings.setReadingTextScalePercent(130) }
+        val vm = SettingsViewModel(repo, settings)
+        var openedReadingTextSize = false
+
+        composeRule.setContent {
+            MaterialTheme {
+                AccessibilitySettingsScreen(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    onNavigateBack = {},
+                    onOpenReadingTextSize = { openedReadingTextSize = true },
+                    viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val title = context.getString(R.string.settings_reading_text_size_title)
+        val subtitle = context.getString(R.string.settings_accessibility_reading_text_size_subtitle, 130)
+        composeRule.onNodeWithText(title).assertIsDisplayed()
+        composeRule.onNodeWithText(subtitle).assertIsDisplayed()
+
+        composeRule.onNodeWithText(title).performSemanticsAction(SemanticsActions.OnClick)
+        assertTrue(openedReadingTextSize)
+    }
 }

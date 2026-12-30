@@ -28,14 +28,23 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import top.xihale.puremail.R
+import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.theme.OpenMailboxLightColorScheme
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryDialogDismissButton
 import kotlin.math.roundToInt
+
+internal const val BASE_READING_BODY_FONT_SIZE_SP: Float = 15.5f
+internal const val BASE_READING_BODY_LINE_HEIGHT_SP: Float = 24f
+
+internal fun scaledReadingFontSizeSp(scalePercent: Int): TextUnit = (BASE_READING_BODY_FONT_SIZE_SP * SettingsRepository.readingTextScaleMultiplier(scalePercent)).sp
+
+internal fun scaledReadingLineHeightSp(scalePercent: Int): TextUnit = (BASE_READING_BODY_LINE_HEIGHT_SP * SettingsRepository.readingTextScaleMultiplier(scalePercent)).sp
 
 /**
  * Native Compose renderer for simple rich-text HTML emails (zero WebView overhead).
@@ -49,6 +58,7 @@ fun NativeHtmlBody(
     html: String,
     modifier: Modifier = Modifier,
     forceLightTheme: Boolean = false,
+    readingTextScalePercent: Int = SettingsRepository.DEFAULT_READING_TEXT_SCALE_PERCENT,
     onSuspiciousLink: ((displayText: String?, url: String) -> Unit)? = null,
     findQuery: String = "",
     activeMatchIndex: Int = -1,
@@ -152,8 +162,8 @@ fun NativeHtmlBody(
                 text = highlighted.text,
                 style =
                     MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 15.5.sp,
-                        lineHeight = 24.sp,
+                        fontSize = scaledReadingFontSizeSp(readingTextScalePercent),
+                        lineHeight = scaledReadingLineHeightSp(readingTextScalePercent),
                     ),
                 color = textColor,
                 onTextLayout = { textLayoutResult = it },

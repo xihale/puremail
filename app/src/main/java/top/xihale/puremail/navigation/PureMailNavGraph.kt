@@ -1498,6 +1498,7 @@ fun PureMailRouteContent(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     onNavigateBack = onNavigateBack,
+                    onOpenReadingTextSize = { onNavigate(Route.SettingsReading) },
                     viewModel = settingsViewModel,
                 )
             }
