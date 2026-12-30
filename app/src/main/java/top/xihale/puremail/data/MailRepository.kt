@@ -384,11 +384,12 @@ class MailRepository(
                             val initialPageDeferred =
                                 if (prefetchUi && orderedAccounts.isNotEmpty()) {
                                     async {
+                                        val sortOrder = currentSettings.inboxSortOrder.toThreadSortOrder()
                                         val filter =
                                             if (currentSettings.filterEnabled) {
-                                                currentSettings.filterCriteria.toThreadFilter()
+                                                currentSettings.filterCriteria.toThreadFilter(sortOrder = sortOrder)
                                             } else {
-                                                ThreadFilter()
+                                                ThreadFilter(sortOrder = sortOrder)
                                             }
                                         val category = if (currentSettings.categoriesEnabled) Category.PRIMARY else null
                                         val burstConfig = burstBundleConfigFrom(currentSettings)

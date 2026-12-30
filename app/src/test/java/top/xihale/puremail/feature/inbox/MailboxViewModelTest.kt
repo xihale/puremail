@@ -41,10 +41,12 @@ import top.xihale.puremail.core.ThreadKey
 import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadRelocation
 import top.xihale.puremail.core.ThreadScope
+import top.xihale.puremail.core.ThreadSortOrder
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
+import top.xihale.puremail.data.InboxSortOrder
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoManager
@@ -2693,5 +2695,170 @@ class MailboxViewModelTest {
                 vm.uiState.value.threads
                     .none { it.threadId == firstThread.threadId },
             )
+        }
+
+    @Test
+    fun applySortOrderPersistsInSettingsAndReloadsThreadsInRequestedOrder() =
+        runTest {
+            val (_, settings, repo) = createEnv(backgroundScope)
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            val newestOrder =
+                vm.uiState.value.threads
+                    .map { it.latest.receivedAt }
+            assertTrue(newestOrder.size >= 2)
+            assertEquals(newestOrder.sortedDescending(), newestOrder)
+
+            vm.applySortOrder(InboxSortOrder.OLDEST_FIRST)
+            advanceUntilIdle()
+
+            assertEquals(InboxSortOrder.OLDEST_FIRST, settings.settings.value.inboxSortOrder)
+            val oldestOrder =
+                vm.uiState.value.threads
+                    .map { it.latest.receivedAt }
+            assertEquals(oldestOrder.sorted(), oldestOrder)
+
+            vm.applySortOrder(InboxSortOrder.UNREAD_FIRST)
+            advanceUntilIdle()
+
+            assertEquals(InboxSortOrder.UNREAD_FIRST, settings.settings.value.inboxSortOrder)
+            val unreadFlags =
+                vm.uiState.value.threads
+                    .map { it.unreadCount > 0 }
+            assertEquals(unreadFlags.sortedByDescending { it }, unreadFlags)
+
+            vm.applySortOrder(InboxSortOrder.SENDER_ASC)
+            advanceUntilIdle()
+
+            assertEquals(InboxSortOrder.SENDER_ASC, settings.settings.value.inboxSortOrder)
+            val senderKeys =
+                vm.uiState.value.threads.map { thread ->
+                    val sender = thread.latest.from.firstOrNull()
+                    (sender?.name?.takeIf { it.isNotBlank() } ?: sender?.email.orEmpty()).lowercase()
+                }
+            assertEquals(senderKeys.sorted(), senderKeys)
+
+            // Resetting via clearFilter restores NEWEST_FIRST
+            vm.clearFilter()
+            advanceUntilIdle()
+
+            assertEquals(InboxSortOrder.NEWEST_FIRST, settings.settings.value.inboxSortOrder)
+            val resetOrder =
+                vm.uiState.value.threads
+                    .map { it.latest.receivedAt }
+            assertEquals(resetOrder.sortedDescending(), resetOrder)
+        }
+
+    @Test
+    fun applyFilterWithSortOrderUpdatesBothAndSnoozedIgnoresCustomSort() =
+        runTest {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val observedFilters = mutableListOf<Pair<ThreadScope, ThreadFilter>>()
+            val recordingGateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun listInboxItems(
+                        scope: ThreadScope,
+                        filter: ThreadFilter,
+                        category: Category?,
+                        cursor: String?,
+                        limit: Int,
+                        config: BurstBundleConfig,
+                        groupByThread: Boolean,
+                    ): InboxListPage {
+                        observedFilters.add(scope to filter)
+                        return baseGateway.listInboxItems(
+                            scope = scope,
+                            filter = filter,
+                            category = category,
+                            cursor = cursor,
+                            limit = limit,
+                            config = config,
+                            groupByThread = groupByThread,
+                        )
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+            val repo =
+                MailRepository(
+                    gateway = recordingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            vm.applyFilter(FilterCriteria(unread = true), InboxSortOrder.STARRED_FIRST)
+            advanceUntilIdle()
+
+            assertTrue(settings.settings.value.filterEnabled)
+            assertTrue(settings.settings.value.filterCriteria.unread)
+            assertEquals(InboxSortOrder.STARRED_FIRST, settings.settings.value.inboxSortOrder)
+            assertEquals(
+                ThreadSortOrder.STARRED_FIRST,
+                observedFilters.last { it.first is ThreadScope.Unified }.second.sortOrder,
+            )
+
+            // Switching to Snoozed keeps sortOrder locked to NEWEST_FIRST (backend locks to remind_at asc)
+            vm.selectScope(ThreadScope.Snoozed)
+            advanceUntilIdle()
+
+            assertEquals(
+                ThreadSortOrder.NEWEST_FIRST,
+                observedFilters.last { it.first is ThreadScope.Snoozed }.second.sortOrder,
+            )
+        }
+
+    @Test
+    fun unpinningThreadRestoresPositionUsingActiveSortOrder() =
+        runTest {
+            val (_, settings, repo) = createEnv(backgroundScope)
+            repo.boot()
+
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
+
+            val target =
+                vm.uiState.value.threads
+                    .first()
+            vm.togglePin(target)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.pinnedThreads
+                    .any { it.key == target.key },
+            )
+
+            vm.applySortOrder(InboxSortOrder.OLDEST_FIRST)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.pinnedThreads
+                    .any { it.key == target.key },
+            )
+
+            val pinnedTarget =
+                vm.uiState.value.pinnedThreads
+                    .first { it.key == target.key }
+            vm.togglePin(pinnedTarget)
+            advanceUntilIdle()
+
+            assertTrue(
+                vm.uiState.value.pinnedThreads
+                    .none { it.key == target.key },
+            )
+            assertTrue(
+                vm.uiState.value.threads
+                    .any { it.key == target.key },
+            )
+            val timestamps =
+                vm.uiState.value.threads
+                    .map { it.latest.receivedAt }
+            assertEquals(timestamps.sorted(), timestamps)
         }
 }

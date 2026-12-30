@@ -40,6 +40,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.FilterCriteria
+import top.xihale.puremail.data.InboxSortOrder
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
@@ -69,26 +70,42 @@ internal fun shouldShowAccountsFilter(
     scope: ThreadScope,
 ): Boolean = accounts.size > 1 && scope.isCrossAccount
 
+internal fun shouldShowSortSelector(scope: ThreadScope): Boolean = scope !is ThreadScope.Snoozed
+
+@StringRes
+internal fun InboxSortOrder.labelRes(): Int =
+    when (this) {
+        InboxSortOrder.NEWEST_FIRST -> R.string.filter_sort_newest
+        InboxSortOrder.OLDEST_FIRST -> R.string.filter_sort_oldest
+        InboxSortOrder.UNREAD_FIRST -> R.string.filter_sort_unread
+        InboxSortOrder.STARRED_FIRST -> R.string.filter_sort_starred
+        InboxSortOrder.SENDER_ASC -> R.string.filter_sort_sender
+    }
+
 /**
- * Material 3 Expressive modal bottom sheet for composing thread list filters
- * (Unread, Flagged, To Me, CC Me, Has Attachments, Date Range, and Account).
+ * Material 3 Expressive modal bottom sheet for composing thread list sort and filters
+ * (Sort by, Unread, Flagged, To Me, CC Me, Has Attachments, Date Range, and Account).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FiltersSheet(
     initialCriteria: FilterCriteria,
     accounts: List<Account>,
+    initialSortOrder: InboxSortOrder = InboxSortOrder.NEWEST_FIRST,
     scope: ThreadScope = ThreadScope.Unified,
-    onApply: (FilterCriteria) -> Unit,
+    onApply: (FilterCriteria, InboxSortOrder) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         FiltersSheetContent(
             initialCriteria = initialCriteria,
+            initialSortOrder = initialSortOrder,
             accounts = accounts,
             scope = scope,
-            onApply = { updated -> dismiss { onApply(updated) } },
+            onApply = { updatedCriteria, updatedSort ->
+                dismiss { onApply(updatedCriteria, updatedSort) }
+            },
             onReset = { dismiss { onReset() } },
         )
     }
@@ -100,14 +117,17 @@ internal fun FiltersSheetContent(
     initialCriteria: FilterCriteria,
     accounts: List<Account>,
     scope: ThreadScope,
-    onApply: (FilterCriteria) -> Unit,
+    onApply: (FilterCriteria, InboxSortOrder) -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
+    initialSortOrder: InboxSortOrder = InboxSortOrder.NEWEST_FIRST,
 ) {
     var criteria by remember(initialCriteria) { mutableStateOf(initialCriteria) }
+    var sortOrder by remember(initialSortOrder) { mutableStateOf(initialSortOrder) }
     var selectedDatePreset by remember(initialCriteria) {
         mutableStateOf(inferDatePreset(initialCriteria.since))
     }
+    val showSortSection = shouldShowSortSelector(scope)
     val showAccountsSection = shouldShowAccountsFilter(accounts = accounts, scope = scope)
     val chipColors =
         FilterChipDefaults.filterChipColors(
@@ -142,6 +162,44 @@ internal fun FiltersSheetContent(
                     .padding(bottom = OpenMailboxSpacing.md),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
         ) {
+            if (showSortSection) {
+                Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
+                    Text(
+                        text = stringResource(R.string.filter_section_sort_by),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        InboxSortOrder.entries.forEach { option ->
+                            val isSelected = sortOrder == option
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { sortOrder = option },
+                                label = { Text(stringResource(option.labelRes())) },
+                                leadingIcon =
+                                    if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                shape = CircleShape,
+                                colors = chipColors,
+                                border = if (isSelected) null else unselectedChipBorder,
+                            )
+                        }
+                    }
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                 Text(
                     text = stringResource(R.string.filter_section_attributes),
@@ -347,6 +405,7 @@ internal fun FiltersSheetContent(
             OutlinedButton(
                 onClick = {
                     criteria = FilterCriteria()
+                    sortOrder = InboxSortOrder.NEWEST_FIRST
                     selectedDatePreset = DateRangePreset.ANY
                     onReset()
                 },
@@ -359,7 +418,7 @@ internal fun FiltersSheetContent(
                 Text(stringResource(R.string.filter_reset))
             }
             Button(
-                onClick = { onApply(criteria) },
+                onClick = { onApply(criteria, sortOrder) },
                 shape = CircleShape,
                 modifier =
                     Modifier

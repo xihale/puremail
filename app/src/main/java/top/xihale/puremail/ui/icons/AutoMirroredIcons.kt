@@ -246,6 +246,36 @@ val Icons.AutoMirrored.Outlined.ReplyAll: ImageVector
     }
 private var _automirrored_outlined_ReplyAll: ImageVector? = null
 
+val Icons.AutoMirrored.Outlined.Sort: ImageVector
+    get() {
+        if (_automirrored_outlined_Sort != null) return _automirrored_outlined_Sort!!
+        _automirrored_outlined_Sort =
+            materialIcon(name = "AutoMirrored.Outlined.Sort", autoMirror = true) {
+                materialPath {
+                    moveTo(3.0f, 18.0f)
+                    horizontalLineToRelative(6.0f)
+                    verticalLineToRelative(-2.0f)
+                    horizontalLineTo(3.0f)
+                    verticalLineToRelative(2.0f)
+                    close()
+                    moveTo(3.0f, 6.0f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(18.0f)
+                    verticalLineTo(6.0f)
+                    horizontalLineTo(3.0f)
+                    close()
+                    moveTo(3.0f, 13.0f)
+                    horizontalLineToRelative(12.0f)
+                    verticalLineToRelative(-2.0f)
+                    horizontalLineTo(3.0f)
+                    verticalLineToRelative(2.0f)
+                    close()
+                }
+            }
+        return _automirrored_outlined_Sort!!
+    }
+private var _automirrored_outlined_Sort: ImageVector? = null
+
 val Icons.AutoMirrored.Rounded.FormatListBulleted: ImageVector
     get() {
         if (_automirrored_rounded_FormatListBulleted != null) return _automirrored_rounded_FormatListBulleted!!

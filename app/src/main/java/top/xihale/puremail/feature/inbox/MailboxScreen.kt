@@ -140,6 +140,7 @@ import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.AutoAdvanceBehavior
 import top.xihale.puremail.data.FilterCriteria
+import top.xihale.puremail.data.InboxSortOrder
 import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
@@ -150,6 +151,8 @@ import top.xihale.puremail.feature.attachment.AttachmentQueueItem
 import top.xihale.puremail.feature.filters.DateRangePreset
 import top.xihale.puremail.feature.filters.FiltersSheet
 import top.xihale.puremail.feature.filters.inferDatePreset
+import top.xihale.puremail.feature.filters.labelRes
+import top.xihale.puremail.feature.filters.shouldShowSortSelector
 import top.xihale.puremail.feature.mailboxes.CreateFolderDialog
 import top.xihale.puremail.feature.mailboxes.MailboxesDrawerContent
 import top.xihale.puremail.feature.mailboxes.mailboxDisplayName
@@ -210,6 +213,7 @@ import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.PushPin
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.SelectAll
+import top.xihale.puremail.ui.icons.Sort
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.ClipboardUtils
@@ -785,6 +789,14 @@ fun MailboxScreen(
                         settings.filterCriteria.scopedFor(uiState.scope)
                     }
                 val isFilterActive = settings.filterEnabled && !effectiveFilterCriteria.isEmpty()
+                val activeSortOrder =
+                    if (shouldShowSortSelector(uiState.scope)) {
+                        settings.inboxSortOrder
+                    } else {
+                        InboxSortOrder.NEWEST_FIRST
+                    }
+                val isSortActive = activeSortOrder != InboxSortOrder.NEWEST_FIRST
+                val isFilterOrSortActive = isFilterActive || isSortActive
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
@@ -899,7 +911,7 @@ fun MailboxScreen(
                                                 )
                                             }
                                         },
-                                    filterActive = isFilterActive,
+                                    filterActive = isFilterOrSortActive,
                                     activeAccount = activeAccount,
                                     activeAccountAvatarUrl = activeAccount?.let { accountAvatars[it.id] },
                                     isUnifiedScope = uiState.scope.isCrossAccount,
@@ -980,7 +992,7 @@ fun MailboxScreen(
                             }
 
                             AnimatedVisibility(
-                                visible = isFilterActive,
+                                visible = isFilterOrSortActive,
                                 enter = PureMailMotion.expandEnter(),
                                 exit = PureMailMotion.shrinkExit(),
                             ) {
@@ -988,7 +1000,9 @@ fun MailboxScreen(
                                     criteria = settings.filterCriteria,
                                     scope = uiState.scope,
                                     accounts = accounts,
-                                    onUpdateCriteria = viewModel::applyFilter,
+                                    sortOrder = activeSortOrder,
+                                    onUpdateCriteria = { viewModel.applyFilter(it) },
+                                    onResetSortOrder = { viewModel.applySortOrder(InboxSortOrder.NEWEST_FIRST) },
                                     onClearFilters = viewModel::clearFilter,
                                 )
                             }
@@ -2010,9 +2024,10 @@ fun MailboxScreen(
         MailboxSheet.Filters -> {
             FiltersSheet(
                 initialCriteria = settings.filterCriteria,
+                initialSortOrder = settings.inboxSortOrder,
                 accounts = accounts,
                 scope = uiState.scope,
-                onApply = viewModel::applyFilter,
+                onApply = { criteria, sortOrder -> viewModel.applyFilter(criteria, sortOrder) },
                 onReset = viewModel::clearFilter,
                 onDismiss = viewModel::dismissSheet,
             )
@@ -2864,6 +2879,8 @@ private data class ActiveFilterChipItem(
     val key: String,
     val label: String,
     val accountColorArgb: Long? = null,
+    val leadingIcon: ImageVector? = null,
+    val removeContentDescription: String? = null,
     val onRemove: () -> Unit,
 )
 
@@ -2875,8 +2892,23 @@ internal fun ActiveFiltersBar(
     onUpdateCriteria: (FilterCriteria) -> Unit,
     onClearFilters: () -> Unit,
     modifier: Modifier = Modifier,
+    sortOrder: InboxSortOrder = InboxSortOrder.NEWEST_FIRST,
+    onResetSortOrder: () -> Unit = {},
 ) {
     val scopedCriteria = remember(criteria, scope) { criteria.scopedFor(scope) }
+    val activeSortOrder =
+        if (shouldShowSortSelector(scope)) {
+            sortOrder
+        } else {
+            InboxSortOrder.NEWEST_FIRST
+        }
+    val sortLabel =
+        if (activeSortOrder != InboxSortOrder.NEWEST_FIRST) {
+            stringResource(activeSortOrder.labelRes())
+        } else {
+            null
+        }
+    val removeSortCd = sortLabel?.let { stringResource(R.string.inbox_cd_remove_sort, it) }
     val unreadLabel = stringResource(R.string.filter_unread)
     val flaggedLabel = stringResource(R.string.filter_flagged)
     val pinnedLabel = stringResource(R.string.filter_pinned)
@@ -2895,6 +2927,8 @@ internal fun ActiveFiltersBar(
             criteria,
             scopedCriteria,
             accounts,
+            sortLabel,
+            removeSortCd,
             unreadLabel,
             flaggedLabel,
             pinnedLabel,
@@ -2903,8 +2937,20 @@ internal fun ActiveFiltersBar(
             attachmentsLabel,
             dateLabel,
             onUpdateCriteria,
+            onResetSortOrder,
         ) {
             buildList {
+                if (sortLabel != null) {
+                    add(
+                        ActiveFilterChipItem(
+                            key = "sort",
+                            label = sortLabel,
+                            leadingIcon = Icons.AutoMirrored.Outlined.Sort,
+                            removeContentDescription = removeSortCd,
+                            onRemove = onResetSortOrder,
+                        ),
+                    )
+                }
                 if (scopedCriteria.unread) {
                     add(
                         ActiveFilterChipItem(
@@ -3014,22 +3060,40 @@ internal fun ActiveFiltersBar(
                     onClick = chip.onRemove,
                     label = { Text(chip.label) },
                     leadingIcon =
-                        chip.accountColorArgb?.let { colorArgb ->
-                            {
-                                val dotColor = remember(colorArgb) { accountColorFromArgb(colorArgb) }
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(dotColor),
-                                )
+                        when {
+                            chip.leadingIcon != null -> {
+                                {
+                                    Icon(
+                                        imageVector = chip.leadingIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+
+                            chip.accountColorArgb != null -> {
+                                {
+                                    val dotColor = remember(chip.accountColorArgb) { accountColorFromArgb(chip.accountColorArgb) }
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor),
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                null
                             }
                         },
                     trailingIcon = {
                         Icon(
                             imageVector = Icons.Outlined.Close,
-                            contentDescription = stringResource(R.string.inbox_cd_remove_filter, chip.label),
+                            contentDescription =
+                                chip.removeContentDescription
+                                    ?: stringResource(R.string.inbox_cd_remove_filter, chip.label),
                             modifier = Modifier.size(16.dp),
                         )
                     },

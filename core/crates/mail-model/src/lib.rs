@@ -458,6 +458,16 @@ pub enum ThreadScope {
     Muted,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ThreadSortOrder {
+    #[default]
+    NewestFirst,
+    OldestFirst,
+    UnreadFirst,
+    StarredFirst,
+    SenderAsc,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThreadFilter {
     pub unread: bool,
@@ -469,6 +479,7 @@ pub struct ThreadFilter {
     pub since: Option<i64>,
     pub account_ids: Vec<String>,
     pub keep_thread_ids: Vec<i64>,
+    pub sort_order: ThreadSortOrder,
 }
 
 #[derive(Debug, Clone)]

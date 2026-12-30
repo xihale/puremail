@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use mail_model::{
     BurstBundleConfig, BypassSignals, Category, EmailSummary, InboxListItem, InboxListPage,
     ReminderKind, Result, SendingSignals, StreamKey, ThreadAttachmentPreview, ThreadFilter,
-    ThreadPage, ThreadScope, ThreadSummary, is_burst_bypass_subject_or_preview,
+    ThreadPage, ThreadScope, ThreadSortOrder, ThreadSummary, is_burst_bypass_subject_or_preview,
     stream_display_label, stream_unbundle_key,
 };
 use rusqlite::{OptionalExtension, ToSql, Transaction, params, params_from_iter};
@@ -272,33 +272,210 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
     Ok(())
 }
 
-fn parse_cursor(scope: ThreadScope, cursor: Option<&str>) -> (i64, i64) {
-    let default = match scope {
-        ThreadScope::Snoozed => (i64::MIN, i64::MIN),
-        ThreadScope::Unified
-        | ThreadScope::UnifiedStarred
-        | ThreadScope::UnifiedSent
-        | ThreadScope::UnifiedDrafts
-        | ThreadScope::UnifiedAllMail
-        | ThreadScope::Muted
-        | ThreadScope::Mailbox(_) => (i64::MAX, i64::MAX),
-    };
-    cursor
-        .and_then(|value| value.split_once(':'))
-        .and_then(|(key, row_id)| Some((key.parse().ok()?, row_id.parse().ok()?)))
-        .unwrap_or(default)
+const SENDER_SORT_EXPR: &str = "lower(COALESCE(NULLIF(trim(json_extract(e.from_json, '$[0].name')), ''), NULLIF(trim(json_extract(e.from_json, '$[0].email')), ''), ''))";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CursorPos {
+    None,
+    Timestamp {
+        ts: i64,
+        row_id: i64,
+    },
+    FlaggedBucket {
+        bucket: i64,
+        ts: i64,
+        row_id: i64,
+    },
+    Sender {
+        sender: String,
+        ts: i64,
+        row_id: i64,
+    },
 }
 
-fn cursor_key_for_scope(scope: ThreadScope, last_received_at: i64, remind_at: Option<i64>) -> i64 {
+fn effective_sort_order(scope: ThreadScope, filter: &ThreadFilter) -> ThreadSortOrder {
     if scope == ThreadScope::Snoozed {
-        remind_at.unwrap_or(last_received_at)
+        ThreadSortOrder::NewestFirst
     } else {
-        last_received_at
+        filter.sort_order
     }
 }
 
-fn format_cursor(pos: (i64, i64)) -> String {
-    format!("{}:{}", pos.0, pos.1)
+fn sender_sort_key(thread: &ThreadSummary) -> String {
+    thread
+        .latest
+        .from
+        .first()
+        .and_then(|addr| {
+            addr.name
+                .as_deref()
+                .map(|s| s.trim_matches(' '))
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    let email = addr.email.trim_matches(' ');
+                    (!email.is_empty()).then_some(email)
+                })
+        })
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn parse_cursor(
+    scope: ThreadScope,
+    sort_order: ThreadSortOrder,
+    cursor: Option<&str>,
+) -> CursorPos {
+    let Some(value) = cursor else {
+        return CursorPos::None;
+    };
+    if scope == ThreadScope::Snoozed {
+        return value
+            .split_once(':')
+            .and_then(|(ts, row_id)| {
+                Some(CursorPos::Timestamp {
+                    ts: ts.parse().ok()?,
+                    row_id: row_id.parse().ok()?,
+                })
+            })
+            .unwrap_or(CursorPos::None);
+    }
+    match sort_order {
+        ThreadSortOrder::NewestFirst => value
+            .split_once(':')
+            .and_then(|(ts, row_id)| {
+                Some(CursorPos::Timestamp {
+                    ts: ts.parse().ok()?,
+                    row_id: row_id.parse().ok()?,
+                })
+            })
+            .unwrap_or(CursorPos::None),
+        ThreadSortOrder::OldestFirst => {
+            let trimmed = value.strip_prefix("o:").unwrap_or(value);
+            trimmed
+                .split_once(':')
+                .and_then(|(ts, row_id)| {
+                    Some(CursorPos::Timestamp {
+                        ts: ts.parse().ok()?,
+                        row_id: row_id.parse().ok()?,
+                    })
+                })
+                .unwrap_or(CursorPos::None)
+        }
+        ThreadSortOrder::UnreadFirst => {
+            let Some(rest) = value.strip_prefix("u:") else {
+                return CursorPos::None;
+            };
+            let mut parts = rest.splitn(3, ':');
+            let (Some(bucket), Some(ts), Some(row_id)) = (parts.next(), parts.next(), parts.next())
+            else {
+                return CursorPos::None;
+            };
+            let (Ok(bucket), Ok(ts), Ok(row_id)) = (bucket.parse(), ts.parse(), row_id.parse())
+            else {
+                return CursorPos::None;
+            };
+            CursorPos::FlaggedBucket { bucket, ts, row_id }
+        }
+        ThreadSortOrder::StarredFirst => {
+            let Some(rest) = value.strip_prefix("s:") else {
+                return CursorPos::None;
+            };
+            let mut parts = rest.splitn(3, ':');
+            let (Some(bucket), Some(ts), Some(row_id)) = (parts.next(), parts.next(), parts.next())
+            else {
+                return CursorPos::None;
+            };
+            let (Ok(bucket), Ok(ts), Ok(row_id)) = (bucket.parse(), ts.parse(), row_id.parse())
+            else {
+                return CursorPos::None;
+            };
+            CursorPos::FlaggedBucket { bucket, ts, row_id }
+        }
+        ThreadSortOrder::SenderAsc => {
+            let Some(rest) = value.strip_prefix("a:") else {
+                return CursorPos::None;
+            };
+            let mut parts = rest.splitn(3, ':');
+            let (Some(ts), Some(row_id), Some(sender)) = (parts.next(), parts.next(), parts.next())
+            else {
+                return CursorPos::None;
+            };
+            let (Ok(ts), Ok(row_id)) = (ts.parse(), row_id.parse()) else {
+                return CursorPos::None;
+            };
+            CursorPos::Sender {
+                sender: sender.to_owned(),
+                ts,
+                row_id,
+            }
+        }
+    }
+}
+
+fn cursor_pos_for_thread(
+    scope: ThreadScope,
+    sort_order: ThreadSortOrder,
+    thread: &ThreadSummary,
+    row_id: i64,
+) -> CursorPos {
+    if scope == ThreadScope::Snoozed {
+        return CursorPos::Timestamp {
+            ts: thread.remind_at.unwrap_or(thread.last_received_at),
+            row_id,
+        };
+    }
+    match sort_order {
+        ThreadSortOrder::NewestFirst | ThreadSortOrder::OldestFirst => CursorPos::Timestamp {
+            ts: thread.last_received_at,
+            row_id,
+        },
+        ThreadSortOrder::UnreadFirst => CursorPos::FlaggedBucket {
+            bucket: i64::from(thread.unread_count > 0),
+            ts: thread.last_received_at,
+            row_id,
+        },
+        ThreadSortOrder::StarredFirst => CursorPos::FlaggedBucket {
+            bucket: i64::from(thread.is_flagged),
+            ts: thread.last_received_at,
+            row_id,
+        },
+        ThreadSortOrder::SenderAsc => CursorPos::Sender {
+            sender: sender_sort_key(thread),
+            ts: thread.last_received_at,
+            row_id,
+        },
+    }
+}
+
+fn format_cursor(
+    scope: ThreadScope,
+    sort_order: ThreadSortOrder,
+    pos: &CursorPos,
+) -> Option<String> {
+    if scope == ThreadScope::Snoozed {
+        return match pos {
+            CursorPos::Timestamp { ts, row_id } => Some(format!("{ts}:{row_id}")),
+            _ => None,
+        };
+    }
+    match (sort_order, pos) {
+        (ThreadSortOrder::NewestFirst, CursorPos::Timestamp { ts, row_id }) => {
+            Some(format!("{ts}:{row_id}"))
+        }
+        (ThreadSortOrder::OldestFirst, CursorPos::Timestamp { ts, row_id }) => {
+            Some(format!("o:{ts}:{row_id}"))
+        }
+        (ThreadSortOrder::UnreadFirst, CursorPos::FlaggedBucket { bucket, ts, row_id }) => {
+            Some(format!("u:{bucket}:{ts}:{row_id}"))
+        }
+        (ThreadSortOrder::StarredFirst, CursorPos::FlaggedBucket { bucket, ts, row_id }) => {
+            Some(format!("s:{bucket}:{ts}:{row_id}"))
+        }
+        (ThreadSortOrder::SenderAsc, CursorPos::Sender { sender, ts, row_id }) => {
+            Some(format!("a:{ts}:{row_id}:{sender}"))
+        }
+        _ => None,
+    }
 }
 
 fn thread_summary_from_row(
@@ -416,22 +593,113 @@ fn scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
     }
 }
 
-fn cursor_and_order(scope: ThreadScope) -> (&'static str, &'static str) {
-    match scope {
-        ThreadScope::Snoozed => (
-            "(mt.remind_at > ?2 OR (mt.remind_at = ?2 AND mt.rowid > ?3))",
-            "ORDER BY mt.remind_at ASC, mt.rowid ASC",
-        ),
-        ThreadScope::Unified
-        | ThreadScope::UnifiedStarred
-        | ThreadScope::UnifiedSent
-        | ThreadScope::UnifiedDrafts
-        | ThreadScope::UnifiedAllMail
-        | ThreadScope::Muted
-        | ThreadScope::Mailbox(_) => (
-            "(mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))",
-            "ORDER BY mt.last_received_at DESC, mt.rowid DESC",
-        ),
+impl CursorPos {
+    fn ts_and_row_id(&self) -> (i64, i64) {
+        match self {
+            CursorPos::None => (0, 0),
+            CursorPos::Timestamp { ts, row_id }
+            | CursorPos::FlaggedBucket { ts, row_id, .. }
+            | CursorPos::Sender { ts, row_id, .. } => (*ts, *row_id),
+        }
+    }
+}
+
+fn cursor_and_order(
+    scope: ThreadScope,
+    sort_order: ThreadSortOrder,
+    cursor_pos: &CursorPos,
+    values: &mut Vec<Box<dyn ToSql>>,
+) -> (String, String) {
+    if scope == ThreadScope::Snoozed {
+        let cursor_clause = match cursor_pos {
+            CursorPos::Timestamp { .. } => {
+                "(mt.remind_at > ?2 OR (mt.remind_at = ?2 AND mt.rowid > ?3))".to_owned()
+            }
+            _ => "1".to_owned(),
+        };
+        return (
+            cursor_clause,
+            "ORDER BY mt.remind_at ASC, mt.rowid ASC".to_owned(),
+        );
+    }
+
+    match sort_order {
+        ThreadSortOrder::NewestFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::Timestamp { .. } => {
+                    "(mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))"
+                        .to_owned()
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                "ORDER BY mt.last_received_at DESC, mt.rowid DESC".to_owned(),
+            )
+        }
+        ThreadSortOrder::OldestFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::Timestamp { .. } => {
+                    "(mt.last_received_at > ?2 OR (mt.last_received_at = ?2 AND mt.rowid > ?3))"
+                        .to_owned()
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                "ORDER BY mt.last_received_at ASC, mt.rowid ASC".to_owned(),
+            )
+        }
+        ThreadSortOrder::UnreadFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::FlaggedBucket { bucket, .. } => {
+                    let p_bucket = values.len() + 1;
+                    values.push(Box::new(*bucket));
+                    format!(
+                        "((mt.unread_count > 0) < ?{p_bucket} OR ((mt.unread_count > 0) = ?{p_bucket} AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))))"
+                    )
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                "ORDER BY (mt.unread_count > 0) DESC, mt.last_received_at DESC, mt.rowid DESC"
+                    .to_owned(),
+            )
+        }
+        ThreadSortOrder::StarredFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::FlaggedBucket { bucket, .. } => {
+                    let p_bucket = values.len() + 1;
+                    values.push(Box::new(*bucket));
+                    format!(
+                        "((mt.is_flagged != 0) < ?{p_bucket} OR ((mt.is_flagged != 0) = ?{p_bucket} AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))))"
+                    )
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                "ORDER BY (mt.is_flagged != 0) DESC, mt.last_received_at DESC, mt.rowid DESC"
+                    .to_owned(),
+            )
+        }
+        ThreadSortOrder::SenderAsc => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::Sender { sender, .. } => {
+                    let p_sender = values.len() + 1;
+                    values.push(Box::new(sender.clone()));
+                    format!(
+                        "({SENDER_SORT_EXPR} > ?{p_sender} OR ({SENDER_SORT_EXPR} = ?{p_sender} AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))))"
+                    )
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                format!("ORDER BY {SENDER_SORT_EXPR} ASC, mt.last_received_at DESC, mt.rowid DESC"),
+            )
+        }
     }
 }
 
@@ -621,22 +889,99 @@ fn unthreaded_scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
     }
 }
 
-fn unthreaded_cursor_and_order(scope: ThreadScope) -> (&'static str, &'static str) {
-    match scope {
-        ThreadScope::Snoozed => (
-            "(r.remind_at > ?2 OR (r.remind_at = ?2 AND e.id > ?3))",
-            "ORDER BY r.remind_at ASC, e.id ASC",
-        ),
-        ThreadScope::Unified
-        | ThreadScope::UnifiedStarred
-        | ThreadScope::UnifiedSent
-        | ThreadScope::UnifiedDrafts
-        | ThreadScope::UnifiedAllMail
-        | ThreadScope::Muted
-        | ThreadScope::Mailbox(_) => (
-            "(em.effective_ts, em.email_id) < (?2, ?3)",
-            "ORDER BY em.effective_ts DESC, em.email_id DESC",
-        ),
+fn unthreaded_cursor_and_order(
+    scope: ThreadScope,
+    sort_order: ThreadSortOrder,
+    cursor_pos: &CursorPos,
+    values: &mut Vec<Box<dyn ToSql>>,
+) -> (String, String) {
+    if scope == ThreadScope::Snoozed {
+        let cursor_clause = match cursor_pos {
+            CursorPos::Timestamp { .. } => {
+                "(r.remind_at > ?2 OR (r.remind_at = ?2 AND e.id > ?3))".to_owned()
+            }
+            _ => "1".to_owned(),
+        };
+        return (
+            cursor_clause,
+            "ORDER BY r.remind_at ASC, e.id ASC".to_owned(),
+        );
+    }
+
+    match sort_order {
+        ThreadSortOrder::NewestFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::Timestamp { .. } => {
+                    "(em.effective_ts, em.email_id) < (?2, ?3)".to_owned()
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                "ORDER BY em.effective_ts DESC, em.email_id DESC".to_owned(),
+            )
+        }
+        ThreadSortOrder::OldestFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::Timestamp { .. } => {
+                    "(em.effective_ts, em.email_id) > (?2, ?3)".to_owned()
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                "ORDER BY em.effective_ts ASC, em.email_id ASC".to_owned(),
+            )
+        }
+        ThreadSortOrder::UnreadFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::FlaggedBucket { bucket, .. } => {
+                    let p_bucket = values.len() + 1;
+                    values.push(Box::new(*bucket));
+                    format!(
+                        "((em.is_seen = 0) < ?{p_bucket} OR ((em.is_seen = 0) = ?{p_bucket} AND (em.effective_ts, em.email_id) < (?2, ?3)))"
+                    )
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                "ORDER BY (em.is_seen = 0) DESC, em.effective_ts DESC, em.email_id DESC".to_owned(),
+            )
+        }
+        ThreadSortOrder::StarredFirst => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::FlaggedBucket { bucket, .. } => {
+                    let p_bucket = values.len() + 1;
+                    values.push(Box::new(*bucket));
+                    format!(
+                        "((em.is_flagged != 0) < ?{p_bucket} OR ((em.is_flagged != 0) = ?{p_bucket} AND (em.effective_ts, em.email_id) < (?2, ?3)))"
+                    )
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                "ORDER BY (em.is_flagged != 0) DESC, em.effective_ts DESC, em.email_id DESC"
+                    .to_owned(),
+            )
+        }
+        ThreadSortOrder::SenderAsc => {
+            let cursor_clause = match cursor_pos {
+                CursorPos::Sender { sender, .. } => {
+                    let p_sender = values.len() + 1;
+                    values.push(Box::new(sender.clone()));
+                    format!(
+                        "({SENDER_SORT_EXPR} > ?{p_sender} OR ({SENDER_SORT_EXPR} = ?{p_sender} AND (em.effective_ts, em.email_id) < (?2, ?3)))"
+                    )
+                }
+                _ => "1".to_owned(),
+            };
+            (
+                cursor_clause,
+                format!("ORDER BY {SENDER_SORT_EXPR} ASC, em.effective_ts DESC, em.email_id DESC"),
+            )
+        }
     }
 }
 
@@ -644,28 +989,31 @@ fn build_unthreaded_list_query(
     scope: ThreadScope,
     filter: &ThreadFilter,
     category: Option<Category>,
-    cursor_pos: (i64, i64),
+    cursor_pos: &CursorPos,
     limit: u32,
     extra_columns: &[&str],
     exclude_pinned_inbox: bool,
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    let (cursor_key, cursor_row_id) = cursor_pos;
+    let sort_order = effective_sort_order(scope, filter);
     let (scope_filter, scope_value) = unthreaded_scope_predicate(scope);
-    let (cursor_clause, order_clause) = unthreaded_cursor_and_order(scope);
+    let (cursor_ts, cursor_row_id) = cursor_pos.ts_and_row_id();
     let mut values: Vec<Box<dyn ToSql>> = vec![
         Box::new(scope_value),
-        Box::new(cursor_key),
+        Box::new(cursor_ts),
         Box::new(cursor_row_id),
         Box::new(limit),
     ];
     let category_sql = match category {
         Some(category) => {
+            let idx = values.len() + 1;
             values.push(Box::new(category.code()));
-            "\n               AND COALESCE(e.category, 0) = ?5"
+            format!("\n               AND COALESCE(e.category, 0) = ?{idx}")
         }
-        None => "",
+        None => String::new(),
     };
     let filter_sql = build_filter_sql(QueryGrouping::Unthreaded, filter, &mut values);
+    let (cursor_clause, order_clause) =
+        unthreaded_cursor_and_order(scope, sort_order, cursor_pos, &mut values);
     let pinned_exclusion_sql = if exclude_pinned_inbox
         && matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_))
     {
@@ -712,28 +1060,31 @@ fn build_thread_list_query(
     scope: ThreadScope,
     filter: &ThreadFilter,
     category: Option<Category>,
-    cursor_pos: (i64, i64),
+    cursor_pos: &CursorPos,
     limit: u32,
     extra_columns: &[&str],
     exclude_pinned_inbox: bool,
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    let (cursor_key, cursor_row_id) = cursor_pos;
+    let sort_order = effective_sort_order(scope, filter);
     let (scope_filter, scope_value) = scope_predicate(scope);
-    let (cursor_clause, order_clause) = cursor_and_order(scope);
+    let (cursor_ts, cursor_row_id) = cursor_pos.ts_and_row_id();
     let mut values: Vec<Box<dyn ToSql>> = vec![
         Box::new(scope_value),
-        Box::new(cursor_key),
+        Box::new(cursor_ts),
         Box::new(cursor_row_id),
         Box::new(limit),
     ];
     let category_sql = match category {
         Some(category) => {
+            let idx = values.len() + 1;
             values.push(Box::new(category.code()));
-            "\n               AND mt.category = ?5"
+            format!("\n               AND mt.category = ?{idx}")
         }
-        None => "",
+        None => String::new(),
     };
     let filter_sql = build_filter_sql(QueryGrouping::Threaded, filter, &mut values);
+    let (cursor_clause, order_clause) =
+        cursor_and_order(scope, sort_order, cursor_pos, &mut values);
     let pinned_exclusion_sql = if exclude_pinned_inbox
         && matches!(scope, ThreadScope::Unified | ThreadScope::Mailbox(_))
     {
@@ -786,13 +1137,14 @@ fn list_threads_query_with_grouping(
     limit: u32,
     group_by_thread: bool,
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    let cursor_pos = parse_cursor(scope, cursor);
+    let sort_order = effective_sort_order(scope, filter);
+    let cursor_pos = parse_cursor(scope, sort_order, cursor);
     if group_by_thread {
         build_thread_list_query(
             scope,
             filter,
             category,
-            cursor_pos,
+            &cursor_pos,
             limit,
             &[],
             !filter.pinned,
@@ -802,7 +1154,7 @@ fn list_threads_query_with_grouping(
             scope,
             filter,
             category,
-            cursor_pos,
+            &cursor_pos,
             limit,
             &[],
             !filter.pinned,
@@ -861,7 +1213,14 @@ fn list_inbox_items_query(
     cursor: Option<&str>,
     limit: u32,
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    list_inbox_items_query_from_pos(scope, filter, category, parse_cursor(scope, cursor), limit)
+    let sort_order = effective_sort_order(scope, filter);
+    list_inbox_items_query_from_pos(
+        scope,
+        filter,
+        category,
+        &parse_cursor(scope, sort_order, cursor),
+        limit,
+    )
 }
 
 #[cfg(test)]
@@ -869,7 +1228,7 @@ fn list_inbox_items_query_from_pos(
     scope: ThreadScope,
     filter: &ThreadFilter,
     category: Option<Category>,
-    cursor_pos: (i64, i64),
+    cursor_pos: &CursorPos,
     limit: u32,
 ) -> (String, Vec<Box<dyn ToSql>>) {
     list_inbox_items_query_from_pos_with_grouping(scope, filter, category, cursor_pos, limit, true)
@@ -879,7 +1238,7 @@ fn list_inbox_items_query_from_pos_with_grouping(
     scope: ThreadScope,
     filter: &ThreadFilter,
     category: Option<Category>,
-    cursor_pos: (i64, i64),
+    cursor_pos: &CursorPos,
     limit: u32,
     group_by_thread: bool,
 ) -> (String, Vec<Box<dyn ToSql>>) {
@@ -1025,6 +1384,7 @@ impl Store {
         limit: u32,
         group_by_thread: bool,
     ) -> Result<ThreadPage> {
+        let sort_order = effective_sort_order(scope, filter);
         let (sql, values) = list_threads_query_with_grouping(
             scope,
             filter,
@@ -1041,9 +1401,8 @@ impl Store {
                     .query_map(params_from_iter(values.iter()), |row| {
                         let row_id: i64 = row.get(0)?;
                         let thread = thread_summary_from_row(row, 1, 16)?;
-                        let cursor_key =
-                            cursor_key_for_scope(scope, thread.last_received_at, thread.remind_at);
-                        last_position = Some((cursor_key, row_id));
+                        last_position =
+                            Some(cursor_pos_for_thread(scope, sort_order, &thread, row_id));
                         Ok(thread)
                     })
                     .storage()?
@@ -1058,9 +1417,9 @@ impl Store {
         )?;
 
         let next_cursor = (threads.len() as u32 == limit)
-            .then_some(last_position)
+            .then_some(last_position.as_ref())
             .flatten()
-            .map(format_cursor);
+            .and_then(|pos| format_cursor(scope, sort_order, pos));
         Ok(ThreadPage {
             threads,
             next_cursor,
@@ -1360,8 +1719,9 @@ impl Store {
             ));
         }
 
+        let sort_order = effective_sort_order(scope, filter);
         let query_inbox_entries = |connection: &rusqlite::Connection,
-                                   cursor_pos: (i64, i64),
+                                   cursor_pos: &CursorPos,
                                    fetch_limit: u32|
          -> Result<Vec<RawBurstEntry>> {
             let (sql, values) = list_inbox_items_query_from_pos_with_grouping(
@@ -1379,10 +1739,9 @@ impl Store {
                         let signals_bits: i64 = row.get(16)?;
                         let list_id: Option<String> = row.get(17)?;
                         let thread = thread_summary_from_row(row, 1, 18)?;
-                        let cursor_key =
-                            cursor_key_for_scope(scope, thread.last_received_at, thread.remind_at);
+                        let cursor_pos = cursor_pos_for_thread(scope, sort_order, &thread, row_id);
                         Ok(RawBurstEntry {
-                            cursor_pos: (cursor_key, row_id),
+                            cursor_pos,
                             thread,
                             signals: SendingSignals::from_bits(signals_bits),
                             list_id,
@@ -1395,9 +1754,9 @@ impl Store {
         };
 
         let connection = self.read();
-        let initial_cursor = parse_cursor(scope, cursor);
+        let initial_cursor = parse_cursor(scope, sort_order, cursor);
         let mut entries =
-            query_inbox_entries(&connection, initial_cursor, limit.saturating_add(1))?;
+            query_inbox_entries(&connection, &initial_cursor, limit.saturating_add(1))?;
         let mut has_more = entries.len() > limit as usize;
         let peeked_row = if has_more { entries.pop() } else { None };
 
@@ -1407,10 +1766,17 @@ impl Store {
             entries.iter_mut().map(|e| &mut e.thread),
         )?;
 
-        if !group_by_thread || scope_disables_burst_bundling(scope) {
+        let sort_disables_burst_bundling =
+            scope != ThreadScope::Snoozed && sort_order != ThreadSortOrder::NewestFirst;
+        if !group_by_thread || scope_disables_burst_bundling(scope) || sort_disables_burst_bundling
+        {
             let raw_thread_count = entries.len() as u32;
             let next_cursor = has_more
-                .then(|| entries.last().map(|entry| format_cursor(entry.cursor_pos)))
+                .then(|| {
+                    entries
+                        .last()
+                        .and_then(|entry| format_cursor(scope, sort_order, &entry.cursor_pos))
+                })
                 .flatten();
             let items = entries
                 .into_iter()
@@ -1507,7 +1873,7 @@ impl Store {
         {
             did_lookahead = true;
             let extra_rows =
-                query_inbox_entries(&connection, peeked.cursor_pos, MAX_BURST_LOOKAHEAD_ROWS)?;
+                query_inbox_entries(&connection, &peeked.cursor_pos, MAX_BURST_LOOKAHEAD_ROWS)?;
             let lookahead_has_more = extra_rows.len() as u32 == MAX_BURST_LOOKAHEAD_ROWS;
             let mut lookahead_candidates =
                 Vec::with_capacity((MAX_BURST_LOOKAHEAD_ROWS as usize).min(1 + extra_rows.len()));
@@ -1601,7 +1967,11 @@ impl Store {
 
         let raw_thread_count = entries.len() as u32;
         let next_cursor = has_more
-            .then(|| entries.last().map(|entry| format_cursor(entry.cursor_pos)))
+            .then(|| {
+                entries
+                    .last()
+                    .and_then(|entry| format_cursor(scope, sort_order, &entry.cursor_pos))
+            })
             .flatten();
 
         // Map anchor index -> finalized BurstBundle, and mark non-anchor members as absorbed
@@ -1800,7 +2170,7 @@ impl Store {
 }
 
 struct RawBurstEntry {
-    cursor_pos: (i64, i64),
+    cursor_pos: CursorPos,
     thread: ThreadSummary,
     signals: SendingSignals,
     list_id: Option<String>,
@@ -1923,7 +2293,7 @@ fn map_raw_burst_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawBurstEntr
     let list_id: Option<String> = row.get(16)?;
     let thread = thread_summary_from_row(row, 0, 17)?;
     Ok(RawBurstEntry {
-        cursor_pos: (0, 0),
+        cursor_pos: CursorPos::None,
         thread,
         signals: SendingSignals::from_bits(signals_bits),
         list_id,

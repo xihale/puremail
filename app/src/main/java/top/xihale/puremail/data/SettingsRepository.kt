@@ -23,6 +23,7 @@ import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadScope
+import top.xihale.puremail.core.ThreadSortOrder
 import top.xihale.puremail.push.PushTransportMode
 import top.xihale.puremail.util.isValidEmailAddress
 import java.util.Locale
@@ -138,6 +139,25 @@ data class AccountIdentity(
 }
 
 @Serializable
+enum class InboxSortOrder {
+    NEWEST_FIRST,
+    OLDEST_FIRST,
+    UNREAD_FIRST,
+    STARRED_FIRST,
+    SENDER_ASC,
+    ;
+
+    fun toThreadSortOrder(): ThreadSortOrder =
+        when (this) {
+            NEWEST_FIRST -> ThreadSortOrder.NEWEST_FIRST
+            OLDEST_FIRST -> ThreadSortOrder.OLDEST_FIRST
+            UNREAD_FIRST -> ThreadSortOrder.UNREAD_FIRST
+            STARRED_FIRST -> ThreadSortOrder.STARRED_FIRST
+            SENDER_ASC -> ThreadSortOrder.SENDER_ASC
+        }
+}
+
+@Serializable
 data class FilterCriteria(
     val unread: Boolean = false,
     val flagged: Boolean = false,
@@ -164,7 +184,10 @@ data class FilterCriteria(
             -> this
         }
 
-    fun toThreadFilter(keepThreadIds: List<String> = emptyList()): ThreadFilter =
+    fun toThreadFilter(
+        keepThreadIds: List<String> = emptyList(),
+        sortOrder: ThreadSortOrder = ThreadSortOrder.NEWEST_FIRST,
+    ): ThreadFilter =
         ThreadFilter(
             unread = unread,
             flagged = flagged,
@@ -175,6 +198,7 @@ data class FilterCriteria(
             since = since,
             accountIds = accountIds,
             keepThreadIds = keepThreadIds,
+            sortOrder = sortOrder,
         )
 }
 
@@ -216,6 +240,7 @@ data class UserSettings(
     val accountOrder: List<String> = emptyList(),
     val filterEnabled: Boolean = false,
     val filterCriteria: FilterCriteria = FilterCriteria(),
+    val inboxSortOrder: InboxSortOrder = InboxSortOrder.NEWEST_FIRST,
     val inviteAnswers: Map<String, String> = emptyMap(),
     val swipeLeft: SwipeAction = SwipeAction.ARCHIVE,
     val swipeRight: SwipeAction = SwipeAction.MARK_READ,
@@ -603,7 +628,28 @@ interface SettingsRepository {
         enabled: Boolean = !criteria.isEmpty(),
     ) = update { it.copy(filterCriteria = criteria, filterEnabled = enabled && !criteria.isEmpty()) }
 
-    suspend fun clearFilter() = update { it.copy(filterCriteria = FilterCriteria(), filterEnabled = false) }
+    suspend fun setInboxSortOrder(sortOrder: InboxSortOrder) = update { it.copy(inboxSortOrder = sortOrder) }
+
+    suspend fun setFilterAndSort(
+        criteria: FilterCriteria,
+        sortOrder: InboxSortOrder,
+        enabled: Boolean = !criteria.isEmpty(),
+    ) = update {
+        it.copy(
+            filterCriteria = criteria,
+            filterEnabled = enabled && !criteria.isEmpty(),
+            inboxSortOrder = sortOrder,
+        )
+    }
+
+    suspend fun clearFilter() =
+        update {
+            it.copy(
+                filterCriteria = FilterCriteria(),
+                filterEnabled = false,
+                inboxSortOrder = InboxSortOrder.NEWEST_FIRST,
+            )
+        }
 
     suspend fun recordSearchQuery(query: String) {
         val normalized = query.trim()

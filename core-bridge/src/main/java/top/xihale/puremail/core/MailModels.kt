@@ -603,6 +603,14 @@ sealed class ThreadScope {
         get() = this !is Mailbox
 }
 
+enum class ThreadSortOrder {
+    NEWEST_FIRST,
+    OLDEST_FIRST,
+    UNREAD_FIRST,
+    STARRED_FIRST,
+    SENDER_ASC,
+}
+
 data class ThreadFilter(
     val unread: Boolean = false,
     val flagged: Boolean = false,
@@ -613,6 +621,7 @@ data class ThreadFilter(
     val since: Double? = null,
     val accountIds: List<String> = emptyList(),
     val keepThreadIds: List<String> = emptyList(),
+    val sortOrder: ThreadSortOrder = ThreadSortOrder.NEWEST_FIRST,
 )
 
 enum class SyncErrorKind {

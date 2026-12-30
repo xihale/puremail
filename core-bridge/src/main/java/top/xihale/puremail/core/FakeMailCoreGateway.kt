@@ -877,7 +877,9 @@ class FakeMailCoreGateway(
         val filteredThreads = filteredThreads(scope, filter, category, groupByThread = groupByThread)
         val allThreads =
             when (scope) {
-                is ThreadScope.Snoozed -> filteredThreads.sortedBy { it.remindAt ?: Double.MAX_VALUE }
+                is ThreadScope.Snoozed -> {
+                    filteredThreads.sortedBy { it.remindAt ?: Double.MAX_VALUE }
+                }
 
                 is ThreadScope.Unified,
                 is ThreadScope.UnifiedStarred,
@@ -886,7 +888,41 @@ class FakeMailCoreGateway(
                 is ThreadScope.UnifiedAllMail,
                 is ThreadScope.Muted,
                 is ThreadScope.Mailbox,
-                -> filteredThreads.sortedByDescending { it.lastReceivedAt }
+                -> {
+                    when (filter.sortOrder) {
+                        ThreadSortOrder.NEWEST_FIRST -> {
+                            filteredThreads.sortedByDescending { it.lastReceivedAt }
+                        }
+
+                        ThreadSortOrder.OLDEST_FIRST -> {
+                            filteredThreads.sortedBy { it.lastReceivedAt }
+                        }
+
+                        ThreadSortOrder.UNREAD_FIRST -> {
+                            filteredThreads.sortedWith(
+                                compareByDescending<ThreadSummary> { it.unreadCount > 0 }
+                                    .thenByDescending { it.lastReceivedAt },
+                            )
+                        }
+
+                        ThreadSortOrder.STARRED_FIRST -> {
+                            filteredThreads.sortedWith(
+                                compareByDescending<ThreadSummary> { it.isFlagged }
+                                    .thenByDescending { it.lastReceivedAt },
+                            )
+                        }
+
+                        ThreadSortOrder.SENDER_ASC -> {
+                            filteredThreads.sortedWith(
+                                compareBy<ThreadSummary> { thread ->
+                                    val first = thread.latest.from.firstOrNull()
+                                    val name = first?.name?.trim()?.takeIf { it.isNotEmpty() }
+                                    (name ?: first?.email?.trim().orEmpty()).lowercase()
+                                }.thenByDescending { it.lastReceivedAt },
+                            )
+                        }
+                    }
+                }
             }
 
         val offset = cursor?.toIntOrNull() ?: 0
@@ -1044,7 +1080,10 @@ class FakeMailCoreGateway(
     ): InboxListPage {
         val page = listThreads(scope, filter, category, cursor, limit, groupByThread)
         val rawThreads = page.threads
+        val sortDisablesBurstBundling =
+            scope !is ThreadScope.Snoozed && filter.sortOrder != ThreadSortOrder.NEWEST_FIRST
         if (!groupByThread ||
+            sortDisablesBurstBundling ||
             scope is ThreadScope.UnifiedStarred ||
             scope is ThreadScope.UnifiedSent ||
             scope is ThreadScope.UnifiedDrafts ||

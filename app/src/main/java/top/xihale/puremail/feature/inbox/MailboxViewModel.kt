@@ -52,6 +52,7 @@ import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.FilterCriteria
+import top.xihale.puremail.data.InboxSortOrder
 import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.PermanentDeleteReason
@@ -392,6 +393,7 @@ class MailboxViewModel(
                     listOf<Any>(
                         it.filterEnabled,
                         it.filterCriteria,
+                        it.inboxSortOrder,
                         it.categoriesEnabled,
                         it.unbundledStreams,
                         it.conversationView,
@@ -588,7 +590,7 @@ class MailboxViewModel(
         prefetchJob?.cancel()
         prefetchJob = null
         val nextCategory = activeCategoryFor(scope, category)
-        val nextFilter = currentThreadFilter()
+        val nextFilter = currentThreadFilter(scope)
         val conversationView = isConversationView()
         val cached =
             mailRepository.getCachedInboxListPage(
@@ -829,6 +831,7 @@ class MailboxViewModel(
                                         existingItems = state.displayItems,
                                         incomingItems = page.items,
                                         burstConfig = burstConfig,
+                                        sortOrder = currentEffectiveSortOrder(targetScope),
                                     )
                                 val mergedThreads = flattenDisplayItems(mergedItems)
                                 if (mergedThreads.size > state.threads.size) {
@@ -1211,7 +1214,8 @@ class MailboxViewModel(
                             )
                         }
 
-                        val headBoundaryKey = headBoundarySortKey(headThreads, targetScope)
+                        val activeSortOrder = currentEffectiveSortOrder(targetScope)
+                        val headBoundaryThread = headBoundarySortKey(headThreads, targetScope, activeSortOrder)
                         val headItemKeys = page.items.mapTo(HashSet()) { it.listKey }
                         val headThreadKeys = headThreads.mapTo(HashSet()) { it.key }
                         val pinnedThreadKeys = pinnedThreads.mapTo(HashSet()) { it.key }
@@ -1219,7 +1223,7 @@ class MailboxViewModel(
                             current.displayItems.filter { item ->
                                 item.listKey !in headItemKeys &&
                                     item.memberThreads.none { it.key in headThreadKeys || it.key in pinnedThreadKeys } &&
-                                    isOlderThanOrAtHeadBoundary(item, targetScope, headBoundaryKey)
+                                    isOlderThanOrAtHeadBoundary(item, targetScope, activeSortOrder, headBoundaryThread)
                             }
                         val mergedItems =
                             if (retainedTailItems.isEmpty()) {
@@ -1400,14 +1404,23 @@ class MailboxViewModel(
             }
         }
 
-    private fun currentThreadFilter() =
-        if (settingsRepository.settings.value.filterEnabled) {
-            settingsRepository.settings.value.filterCriteria
-                .scopedFor(_uiState.value.scope)
-                .toThreadFilter()
+    private fun currentEffectiveSortOrder(scope: ThreadScope = _uiState.value.scope): InboxSortOrder =
+        if (scope is ThreadScope.Snoozed) {
+            InboxSortOrder.NEWEST_FIRST
         } else {
-            ThreadFilter()
+            settingsRepository.settings.value.inboxSortOrder
         }
+
+    private fun currentThreadFilter(scope: ThreadScope = _uiState.value.scope): ThreadFilter {
+        val sortOrder = currentEffectiveSortOrder(scope).toThreadSortOrder()
+        return if (settingsRepository.settings.value.filterEnabled) {
+            settingsRepository.settings.value.filterCriteria
+                .scopedFor(scope)
+                .toThreadFilter(sortOrder = sortOrder)
+        } else {
+            ThreadFilter(sortOrder = sortOrder)
+        }
+    }
 
     internal fun activeCategoryOrNull(): Category? = activeCategoryFor(_uiState.value.scope, _uiState.value.selectedCategory)
 
@@ -1449,7 +1462,30 @@ class MailboxViewModel(
             is ThreadScope.Mailbox,
             -> {
                 val key = lastThread.lastReceivedAt.toLong()
-                "$key:${Long.MAX_VALUE}"
+                when (currentEffectiveSortOrder(state.scope)) {
+                    InboxSortOrder.NEWEST_FIRST -> {
+                        "$key:${Long.MAX_VALUE}"
+                    }
+
+                    InboxSortOrder.OLDEST_FIRST -> {
+                        "o:$key:${Long.MIN_VALUE}"
+                    }
+
+                    InboxSortOrder.UNREAD_FIRST -> {
+                        val bucket = if (lastThread.unreadCount > 0) 1 else 0
+                        "u:$bucket:$key:${Long.MAX_VALUE}"
+                    }
+
+                    InboxSortOrder.STARRED_FIRST -> {
+                        val bucket = if (lastThread.isFlagged) 1 else 0
+                        "s:$bucket:$key:${Long.MAX_VALUE}"
+                    }
+
+                    InboxSortOrder.SENDER_ASC -> {
+                        val sender = senderSortKey(lastThread)
+                        "a:$key:${Long.MAX_VALUE}:$sender"
+                    }
+                }
             }
         }
     }
@@ -1457,59 +1493,28 @@ class MailboxViewModel(
     private fun headBoundarySortKey(
         headThreads: List<ThreadSummary>,
         scope: ThreadScope,
-    ): Double =
-        when (scope) {
-            is ThreadScope.Snoozed -> headThreads.maxOf { it.remindAt ?: it.lastReceivedAt }
-
-            is ThreadScope.Unified,
-            is ThreadScope.UnifiedStarred,
-            is ThreadScope.UnifiedSent,
-            is ThreadScope.UnifiedDrafts,
-            is ThreadScope.UnifiedAllMail,
-            is ThreadScope.Muted,
-            is ThreadScope.Mailbox,
-            -> headThreads.minOf { it.lastReceivedAt }
-        }
+        sortOrder: InboxSortOrder = currentEffectiveSortOrder(scope),
+    ): ThreadSummary = headThreads.maxWith(threadSortComparator(scope, sortOrder))
 
     private fun isOlderThanOrAtHeadBoundary(
         item: InboxListItem,
         scope: ThreadScope,
-        headBoundaryKey: Double,
-    ): Boolean {
-        val itemKey =
-            when (item) {
-                is InboxListItem.SingleThread -> {
-                    when (scope) {
-                        is ThreadScope.Snoozed -> item.thread.remindAt ?: item.thread.lastReceivedAt
+        sortOrder: InboxSortOrder,
+        headBoundaryThread: ThreadSummary,
+    ): Boolean =
+        when (item) {
+            is InboxListItem.SingleThread -> {
+                threadSortComparator(scope, sortOrder).compare(item.thread, headBoundaryThread) >= 0
+            }
 
-                        is ThreadScope.Unified,
-                        is ThreadScope.UnifiedStarred,
-                        is ThreadScope.UnifiedSent,
-                        is ThreadScope.UnifiedDrafts,
-                        is ThreadScope.UnifiedAllMail,
-                        is ThreadScope.Muted,
-                        is ThreadScope.Mailbox,
-                        -> item.thread.lastReceivedAt
-                    }
-                }
-
-                is InboxListItem.BurstBundle -> {
-                    item.windowEnd
+            is InboxListItem.BurstBundle -> {
+                if (scope is ThreadScope.Snoozed) {
+                    item.windowEnd >= (headBoundaryThread.remindAt ?: headBoundaryThread.lastReceivedAt)
+                } else {
+                    item.windowEnd <= headBoundaryThread.lastReceivedAt
                 }
             }
-        return when (scope) {
-            is ThreadScope.Snoozed -> itemKey >= headBoundaryKey
-
-            is ThreadScope.Unified,
-            is ThreadScope.UnifiedStarred,
-            is ThreadScope.UnifiedSent,
-            is ThreadScope.UnifiedDrafts,
-            is ThreadScope.UnifiedAllMail,
-            is ThreadScope.Muted,
-            is ThreadScope.Mailbox,
-            -> itemKey <= headBoundaryKey
         }
-    }
 
     private fun removeThreadsLocally(threadKeys: Set<String>) {
         if (threadKeys.isEmpty()) return
@@ -2428,12 +2433,10 @@ class MailboxViewModel(
                                         it.copy(isPinned = false, pinnedAt = null),
                                     )
                                 }
-                        (current.displayItems + restoredItems).sortedByDescending { item ->
-                            when (item) {
-                                is InboxListItem.SingleThread -> item.thread.lastReceivedAt
-                                is InboxListItem.BurstBundle -> item.windowEnd
-                            }
-                        }
+                        val activeSortOrder = currentEffectiveSortOrder(current.scope)
+                        (current.displayItems + restoredItems).sortedWith(
+                            displayItemSortComparator(current.scope, activeSortOrder),
+                        )
                     }
                 val updatedThreads = flattenDisplayItems(updatedItems)
                 current.copy(
@@ -3006,10 +3009,19 @@ class MailboxViewModel(
 
     fun openAccountSwitcherSheet() = _uiState.update { it.copy(activeSheet = MailboxSheet.AccountSwitcher) }
 
-    fun applyFilter(criteria: FilterCriteria) {
+    fun applyFilter(
+        criteria: FilterCriteria,
+        sortOrder: InboxSortOrder = settingsRepository.settings.value.inboxSortOrder,
+    ) {
         viewModelScope.launch {
-            settingsRepository.setFilter(criteria)
+            settingsRepository.setFilterAndSort(criteria, sortOrder)
             _uiState.update { it.copy(activeSheet = null) }
+        }
+    }
+
+    fun applySortOrder(sortOrder: InboxSortOrder) {
+        viewModelScope.launch {
+            settingsRepository.setInboxSortOrder(sortOrder)
         }
     }
 
@@ -3220,10 +3232,74 @@ class MailboxViewModel(
          * clusters that straddle the page boundary (bundle+bundle, bundle+single,
          * single+bundle, single+single).
          */
+        internal fun senderSortKey(thread: ThreadSummary): String {
+            val first = thread.latest.from.firstOrNull()
+            val name = first?.name?.trim { it == ' ' }?.takeIf { it.isNotEmpty() }
+            return (name ?: first?.email?.trim { it == ' ' }.orEmpty()).lowercase()
+        }
+
+        internal fun threadSortComparator(
+            scope: ThreadScope,
+            sortOrder: InboxSortOrder,
+        ): Comparator<ThreadSummary> {
+            if (scope is ThreadScope.Snoozed) {
+                return compareBy<ThreadSummary> { it.remindAt ?: it.lastReceivedAt }
+            }
+            return when (sortOrder) {
+                InboxSortOrder.NEWEST_FIRST -> {
+                    compareByDescending { it.lastReceivedAt }
+                }
+
+                InboxSortOrder.OLDEST_FIRST -> {
+                    compareBy { it.lastReceivedAt }
+                }
+
+                InboxSortOrder.UNREAD_FIRST -> {
+                    compareByDescending<ThreadSummary> { it.unreadCount > 0 }
+                        .thenByDescending { it.lastReceivedAt }
+                }
+
+                InboxSortOrder.STARRED_FIRST -> {
+                    compareByDescending<ThreadSummary> { it.isFlagged }
+                        .thenByDescending { it.lastReceivedAt }
+                }
+
+                InboxSortOrder.SENDER_ASC -> {
+                    compareBy<ThreadSummary> { senderSortKey(it) }
+                        .thenByDescending { it.lastReceivedAt }
+                }
+            }
+        }
+
+        internal fun displayItemSortComparator(
+            scope: ThreadScope,
+            sortOrder: InboxSortOrder,
+        ): Comparator<InboxListItem> {
+            val threadComparator = threadSortComparator(scope, sortOrder)
+            return Comparator { a, b ->
+                val threadA =
+                    when (a) {
+                        is InboxListItem.SingleThread -> a.thread
+                        is InboxListItem.BurstBundle -> a.threads.firstOrNull()
+                    }
+                val threadB =
+                    when (b) {
+                        is InboxListItem.SingleThread -> b.thread
+                        is InboxListItem.BurstBundle -> b.threads.firstOrNull()
+                    }
+                if (threadA != null && threadB != null) {
+                    threadComparator.compare(threadA, threadB)
+                } else {
+                    itemNewestTimestamp(b).compareTo(itemNewestTimestamp(a))
+                }
+            }
+        }
+
         internal fun mergeCursorPageItems(
             existingItems: List<InboxListItem>,
             incomingItems: List<InboxListItem>,
             burstConfig: BurstBundleConfig,
+            sortOrder: InboxSortOrder = InboxSortOrder.NEWEST_FIRST,
         ): List<InboxListItem> {
             if (incomingItems.isEmpty()) return existingItems
             if (existingItems.isEmpty()) return incomingItems
@@ -3279,6 +3355,9 @@ class MailboxViewModel(
                 }
             }
             if (dedupIncoming.isEmpty()) return existingItems
+            if (sortOrder != InboxSortOrder.NEWEST_FIRST) {
+                return existingItems + dedupIncoming
+            }
 
             val incomingMaxTs = dedupIncoming.maxOf { itemNewestTimestamp(it) }
             val result = existingItems.toMutableList()

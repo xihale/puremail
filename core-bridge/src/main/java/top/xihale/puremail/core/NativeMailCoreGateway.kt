@@ -77,6 +77,7 @@ import uniffi.mail_ffi.ThreadPage as FfiThreadPage
 import uniffi.mail_ffi.ThreadRelocation as FfiThreadRelocation
 import uniffi.mail_ffi.ThreadReminder as FfiThreadReminder
 import uniffi.mail_ffi.ThreadScope as FfiThreadScope
+import uniffi.mail_ffi.ThreadSortOrder as FfiThreadSortOrder
 import uniffi.mail_ffi.ThreadSummary as FfiThreadSummary
 import uniffi.mail_ffi.Unsubscribe as FfiUnsubscribe
 import uniffi.mail_ffi.UnsubscribeOutcome as FfiUnsubscribeOutcome
@@ -1541,6 +1542,15 @@ private fun ThreadScope.toFfi(): FfiThreadScope =
         ThreadScope.Muted -> FfiThreadScope.Muted
     }
 
+private fun ThreadSortOrder.toFfi(): FfiThreadSortOrder =
+    when (this) {
+        ThreadSortOrder.NEWEST_FIRST -> FfiThreadSortOrder.NEWEST_FIRST
+        ThreadSortOrder.OLDEST_FIRST -> FfiThreadSortOrder.OLDEST_FIRST
+        ThreadSortOrder.UNREAD_FIRST -> FfiThreadSortOrder.UNREAD_FIRST
+        ThreadSortOrder.STARRED_FIRST -> FfiThreadSortOrder.STARRED_FIRST
+        ThreadSortOrder.SENDER_ASC -> FfiThreadSortOrder.SENDER_ASC
+    }
+
 private fun ThreadFilter.toFfi(): FfiThreadFilter =
     FfiThreadFilter(
         unread = unread,
@@ -1552,6 +1562,7 @@ private fun ThreadFilter.toFfi(): FfiThreadFilter =
         since = since,
         accountIds = accountIds,
         keepThreadIds = keepThreadIds,
+        sortOrder = sortOrder.toFfi(),
     )
 
 private fun FfiSyncErrorKind.toDomain(): SyncErrorKind =

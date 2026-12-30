@@ -32,6 +32,7 @@ import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.FilterCriteria
+import top.xihale.puremail.data.InboxSortOrder
 import top.xihale.puremail.feature.inbox.ActiveFiltersBar
 import java.util.concurrent.TimeUnit
 
@@ -94,7 +95,7 @@ class FiltersSheetAndActiveBarTest {
                     initialCriteria = FilterCriteria(),
                     accounts = sampleAccounts,
                     scope = ThreadScope.Mailbox("11"),
-                    onApply = {},
+                    onApply = { _, _ -> },
                     onReset = {},
                 )
             }
@@ -122,7 +123,7 @@ class FiltersSheetAndActiveBarTest {
                             initialCriteria = FilterCriteria(),
                             accounts = sampleAccounts,
                             scope = ThreadScope.Unified,
-                            onApply = { applied = it },
+                            onApply = { criteria, _ -> applied = criteria },
                             onReset = {},
                         )
                     }
@@ -154,7 +155,7 @@ class FiltersSheetAndActiveBarTest {
                     initialCriteria = FilterCriteria(),
                     accounts = sampleAccounts,
                     scope = ThreadScope.Unified,
-                    onApply = { appliedList.add(it) },
+                    onApply = { criteria, _ -> appliedList.add(criteria) },
                     onReset = {},
                 )
             }
@@ -234,5 +235,132 @@ class FiltersSheetAndActiveBarTest {
         composeRule.onNodeWithContentDescription("Remove Unread filter").performClick()
         assertEquals(initial.copy(unread = false), updated)
         assertNull(updated?.since)
+    }
+
+    @Test
+    fun filtersSheet_showsSortSelectorInUnifiedAndMailbox_andHidesInSnoozed() {
+        assertTrue(shouldShowSortSelector(ThreadScope.Unified))
+        assertTrue(shouldShowSortSelector(ThreadScope.Mailbox("11")))
+        assertTrue(shouldShowSortSelector(ThreadScope.UnifiedStarred))
+        assertFalse(shouldShowSortSelector(ThreadScope.Snoozed))
+
+        composeRule.setContent {
+            MaterialTheme {
+                FiltersSheetContent(
+                    initialCriteria = FilterCriteria(),
+                    initialSortOrder = InboxSortOrder.OLDEST_FIRST,
+                    accounts = sampleAccounts,
+                    scope = ThreadScope.Snoozed,
+                    onApply = { _, _ -> },
+                    onReset = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Sort by").assertDoesNotExist()
+        composeRule.onNodeWithText("Oldest first").assertDoesNotExist()
+        composeRule.onNodeWithText("Attributes").assertIsDisplayed()
+    }
+
+    @Test
+    fun filtersSheet_selectsSortOrderAndBatchesUntilApply_andResetInvokesCallback() {
+        val applied = mutableListOf<Pair<FilterCriteria, InboxSortOrder>>()
+        var resetCount = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                FiltersSheetContent(
+                    initialCriteria = FilterCriteria(),
+                    initialSortOrder = InboxSortOrder.NEWEST_FIRST,
+                    accounts = sampleAccounts,
+                    scope = ThreadScope.Unified,
+                    onApply = { criteria, sortOrder -> applied.add(criteria to sortOrder) },
+                    onReset = { resetCount += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Sort by").assertIsDisplayed()
+        composeRule.onNodeWithText("Newest first").assertIsDisplayed()
+        composeRule.onNodeWithText("Oldest first").assertIsDisplayed()
+        composeRule.onNodeWithText("Unread first").assertIsDisplayed()
+        composeRule.onNodeWithText("Starred first").assertIsDisplayed()
+        composeRule.onNodeWithText("Sender A-Z").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Oldest first").performClick()
+        assertTrue(applied.isEmpty())
+
+        composeRule.onNodeWithText("Apply").performClick()
+        assertEquals(1, applied.size)
+        assertEquals(InboxSortOrder.OLDEST_FIRST, applied.single().second)
+
+        composeRule.onNodeWithText("Reset").performClick()
+        assertEquals(1, resetCount)
+    }
+
+    @Test
+    fun activeFiltersBar_showsDismissibleSortChip_andHidesWhenDefaultOrSnoozed() {
+        var resetSortCalled = false
+
+        composeRule.setContent {
+            MaterialTheme {
+                ActiveFiltersBar(
+                    criteria = FilterCriteria(),
+                    scope = ThreadScope.Unified,
+                    accounts = sampleAccounts,
+                    sortOrder = InboxSortOrder.OLDEST_FIRST,
+                    onUpdateCriteria = {},
+                    onResetSortOrder = { resetSortCalled = true },
+                    onClearFilters = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Oldest first").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Clear filters").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Remove Oldest first sort").performClick()
+        assertTrue(resetSortCalled)
+    }
+
+    @Test
+    fun activeFiltersBar_showsClearButtonWhenSortAndFilterActive_andHidesSortInSnoozed() {
+        composeRule.setContent {
+            MaterialTheme {
+                ActiveFiltersBar(
+                    criteria = FilterCriteria(unread = true),
+                    scope = ThreadScope.Unified,
+                    accounts = sampleAccounts,
+                    sortOrder = InboxSortOrder.SENDER_ASC,
+                    onUpdateCriteria = {},
+                    onResetSortOrder = {},
+                    onClearFilters = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Sender A-Z").assertIsDisplayed()
+        composeRule.onNodeWithText("Unread").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Clear filters").assertIsDisplayed()
+    }
+
+    @Test
+    fun activeFiltersBar_hidesSortChipInSnoozedScope() {
+        composeRule.setContent {
+            MaterialTheme {
+                ActiveFiltersBar(
+                    criteria = FilterCriteria(unread = true),
+                    scope = ThreadScope.Snoozed,
+                    accounts = sampleAccounts,
+                    sortOrder = InboxSortOrder.OLDEST_FIRST,
+                    onUpdateCriteria = {},
+                    onResetSortOrder = {},
+                    onClearFilters = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Oldest first").assertDoesNotExist()
+        composeRule.onNodeWithText("Unread").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Clear filters").assertDoesNotExist()
     }
 }
