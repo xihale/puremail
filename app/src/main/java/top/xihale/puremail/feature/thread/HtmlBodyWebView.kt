@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -30,6 +32,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -46,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
+import top.xihale.puremail.theme.OpenMailboxLightColorScheme
 import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.ByteArrayInputStream
 import java.util.ArrayDeque
@@ -101,6 +105,7 @@ fun HtmlBodyWebView(
     modifier: Modifier = Modifier,
     renderMode: HtmlRenderMode = HtmlRenderMode.CLEAN,
     containerColor: Color = MaterialTheme.colorScheme.surface,
+    forceLightTheme: Boolean = false,
     isParentScrollingProvider: () -> Boolean = { false },
     findQuery: String = "",
     activeMatchIndex: Int = -1,
@@ -124,21 +129,22 @@ fun HtmlBodyWebView(
     val context = LocalContext.current
     val density = LocalDensity.current
     val colorScheme = MaterialTheme.colorScheme
-    val surfaceColor = containerColor
-    val isDarkTheme = surfaceColor.luminance() < 0.5f
-    val innerWellColor =
-        if (containerColor == colorScheme.surfaceContainerLow) {
-            colorScheme.surfaceContainer
+    val isAppDarkTheme = containerColor.luminance() < 0.5f
+    val showLightPaperCard = forceLightTheme && isAppDarkTheme
+    val effectiveSurfaceColor =
+        if (forceLightTheme) {
+            OpenMailboxLightColorScheme.surfaceContainerLow
         } else {
-            colorScheme.surfaceContainerLow
+            containerColor
         }
 
     val isOriginalMode = renderMode == HtmlRenderMode.ORIGINAL
     val themePalette =
         remember(
-            isDarkTheme,
-            surfaceColor,
-            innerWellColor,
+            forceLightTheme,
+            containerColor,
+            colorScheme.surfaceContainerLow,
+            colorScheme.surfaceContainer,
             colorScheme.onSurface,
             colorScheme.onSurfaceVariant,
             colorScheme.primary,
@@ -147,22 +153,15 @@ fun HtmlBodyWebView(
             colorScheme.onPrimaryContainer,
             colorScheme.outlineVariant,
         ) {
-            HtmlThemePalette(
-                isDark = isDarkTheme,
-                surfaceHex = colorToCssHex(surfaceColor.toArgb()),
-                surfaceContainerLowHex = colorToCssHex(innerWellColor.toArgb()),
-                onSurfaceHex = colorToCssHex(colorScheme.onSurface.toArgb()),
-                onSurfaceVariantHex = colorToCssHex(colorScheme.onSurfaceVariant.toArgb()),
-                primaryHex = colorToCssHex(colorScheme.primary.toArgb()),
-                onPrimaryHex = colorToCssHex(colorScheme.onPrimary.toArgb()),
-                primaryContainerHex = colorToCssHex(colorScheme.primaryContainer.toArgb()),
-                onPrimaryContainerHex = colorToCssHex(colorScheme.onPrimaryContainer.toArgb()),
-                outlineVariantHex = colorToCssHex(colorScheme.outlineVariant.toArgb()),
+            resolveHtmlThemePalette(
+                colorScheme = colorScheme,
+                containerColor = containerColor,
+                forceLightTheme = forceLightTheme,
             )
         }
 
-    val containerBgColor = surfaceColor
-    val webViewBgColorArgb = surfaceColor.toArgb()
+    val containerBgColor = effectiveSurfaceColor
+    val webViewBgColorArgb = effectiveSurfaceColor.toArgb()
 
     var pendingSuspiciousLink by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
@@ -293,22 +292,41 @@ fun HtmlBodyWebView(
 
     val containerTopPaddingPx =
         with(density) {
-            if (isOriginalMode) 4.dp.roundToPx() else 0
+            when {
+                showLightPaperCard -> 16.dp.roundToPx()
+                isOriginalMode -> 4.dp.roundToPx()
+                else -> 0
+            }
         }
     val currentContainerTopPaddingPx by rememberUpdatedState(containerTopPaddingPx)
     val currentDensityScale by rememberUpdatedState(density.density)
-    val containerPadding =
-        if (isOriginalMode) {
-            Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-        } else {
-            Modifier.padding(horizontal = 16.dp)
+    val outerContainerModifier =
+        when {
+            showLightPaperCard -> {
+                modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(containerBgColor)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+            }
+
+            isOriginalMode -> {
+                modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .background(containerBgColor)
+            }
+
+            else -> {
+                modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .background(containerBgColor)
+            }
         }
     Box(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .then(containerPadding)
-                .background(containerBgColor),
+        modifier = outerContainerModifier,
     ) {
         AndroidView(
             modifier =
@@ -2514,6 +2532,34 @@ internal data class HtmlThemePalette(
     val onPrimaryContainerHex: String,
     val outlineVariantHex: String,
 )
+
+internal fun resolveHtmlThemePalette(
+    colorScheme: ColorScheme,
+    containerColor: Color,
+    forceLightTheme: Boolean,
+): HtmlThemePalette {
+    val effectiveScheme = if (forceLightTheme) OpenMailboxLightColorScheme else colorScheme
+    val surfaceColor = if (forceLightTheme) OpenMailboxLightColorScheme.surfaceContainerLow else containerColor
+    val isDarkTheme = if (forceLightTheme) false else surfaceColor.luminance() < 0.5f
+    val innerWellColor =
+        if (surfaceColor == effectiveScheme.surfaceContainerLow) {
+            effectiveScheme.surfaceContainer
+        } else {
+            effectiveScheme.surfaceContainerLow
+        }
+    return HtmlThemePalette(
+        isDark = isDarkTheme,
+        surfaceHex = colorToCssHex(surfaceColor.toArgb()),
+        surfaceContainerLowHex = colorToCssHex(innerWellColor.toArgb()),
+        onSurfaceHex = colorToCssHex(effectiveScheme.onSurface.toArgb()),
+        onSurfaceVariantHex = colorToCssHex(effectiveScheme.onSurfaceVariant.toArgb()),
+        primaryHex = colorToCssHex(effectiveScheme.primary.toArgb()),
+        onPrimaryHex = colorToCssHex(effectiveScheme.onPrimary.toArgb()),
+        primaryContainerHex = colorToCssHex(effectiveScheme.primaryContainer.toArgb()),
+        onPrimaryContainerHex = colorToCssHex(effectiveScheme.onPrimaryContainer.toArgb()),
+        outlineVariantHex = colorToCssHex(effectiveScheme.outlineVariant.toArgb()),
+    )
+}
 
 @Immutable
 private data class HtmlRenderKey(

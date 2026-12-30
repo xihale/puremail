@@ -671,6 +671,8 @@
     <string name="thread_cd_edit_draft">编辑草稿</string>
     <string name="thread_view_formatted">富文本视图</string>
     <string name="thread_view_plain_text">纯文本视图</string>
+    <string name="thread_view_light_theme">浅色主题查看</string>
+    <string name="thread_view_dark_theme">深色主题查看</string>
     <string name="thread_view_translate">翻译</string>
     <string name="thread_translate_chooser_title">选择翻译应用</string>
     <string name="thread_header_from">发件人</string>

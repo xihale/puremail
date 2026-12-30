@@ -26,7 +26,9 @@ import top.xihale.puremail.R
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.ui.icons.Article
 import top.xihale.puremail.ui.icons.Code
+import top.xihale.puremail.ui.icons.DarkMode
 import top.xihale.puremail.ui.icons.Language
+import top.xihale.puremail.ui.icons.LightMode
 import top.xihale.puremail.ui.icons.Web
 
 internal enum class ConcurrentPrintPolicy {
@@ -213,6 +215,9 @@ internal fun MessageReaderMenuItems(
     onDismissMenu: () -> Unit,
     onRenderModeChange: (HtmlRenderMode) -> Unit,
     onShowPlainTextFallbackChange: (Boolean) -> Unit,
+    hasLightThemeOption: Boolean = false,
+    forceLightTheme: Boolean = false,
+    onForceLightThemeChange: (Boolean) -> Unit = {},
     onLaunchTranslation: (Context, String, String) -> Unit = { context, text, chooserTitle ->
         MessageTranslationHelper.launchExternalTranslation(
             context = context,
@@ -259,6 +264,37 @@ internal fun MessageReaderMenuItems(
                         HtmlRenderMode.ORIGINAL
                     },
                 )
+            },
+        )
+    }
+
+    if (hasLightThemeOption) {
+        DropdownMenuItem(
+            text = {
+                Text(
+                    stringResource(
+                        if (forceLightTheme) {
+                            R.string.thread_view_dark_theme
+                        } else {
+                            R.string.thread_view_light_theme
+                        },
+                    ),
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector =
+                        if (forceLightTheme) {
+                            Icons.Rounded.DarkMode
+                        } else {
+                            Icons.Rounded.LightMode
+                        },
+                    contentDescription = null,
+                )
+            },
+            onClick = {
+                onDismissMenu()
+                onForceLightThemeChange(!forceLightTheme)
             },
         )
     }

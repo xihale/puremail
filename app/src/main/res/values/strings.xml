@@ -671,6 +671,8 @@
     <string name="thread_cd_edit_draft">Edit draft</string>
     <string name="thread_view_formatted">Formatted view</string>
     <string name="thread_view_plain_text">Plain text</string>
+    <string name="thread_view_light_theme">View in light theme</string>
+    <string name="thread_view_dark_theme">View in dark theme</string>
     <string name="thread_view_translate">Translate</string>
     <string name="thread_translate_chooser_title">Translate with…</string>
     <string name="thread_header_from">From</string>
