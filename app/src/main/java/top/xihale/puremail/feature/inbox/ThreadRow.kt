@@ -149,7 +149,7 @@ internal object ThreadRowDisplayCache {
 
 /**
  * Swipeable conversation row matching `stitch_design_spec.md` §5.1:
- * 40dp avatar (with optional 8dp account dot in Unified Inbox), bold unread hierarchy,
+ * 40dp avatar, bold unread hierarchy,
  * tabular timestamp, attachment/flag/reminder badges, long-press multi-select, and
  * configurable `SwipeToDismissBox` actions.
  */
@@ -159,7 +159,6 @@ fun ThreadRow(
     thread: ThreadSummary,
     isSelected: Boolean,
     isSelectionMode: Boolean,
-    accountDotColor: Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
     swipeLeftAction: SwipeAction,
@@ -211,7 +210,6 @@ fun ThreadRow(
             isSelected = isSelected,
             isActiveDetail = isActiveDetail,
             isSelectionMode = isSelectionMode,
-            accountDotColor = accountDotColor,
             showContactPicture = showContactPicture,
             timeFormat = timeFormat,
             density = density,
@@ -246,7 +244,6 @@ private fun ThreadRowContent(
     isSelected: Boolean,
     isActiveDetail: Boolean,
     isSelectionMode: Boolean,
-    accountDotColor: Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
     density: InboxDensity,
@@ -386,7 +383,6 @@ private fun ThreadRowContent(
                 name = senderName,
                 email = senderEmail,
                 size = avatarSize,
-                accountDotColor = accountDotColor,
                 showContactPicture = showContactPicture,
             )
         }

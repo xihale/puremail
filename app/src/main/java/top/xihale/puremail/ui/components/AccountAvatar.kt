@@ -59,7 +59,6 @@ fun AccountAvatar(
     email: String,
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
-    accountDotColor: Color? = null,
     showContactPicture: Boolean = false,
     avatarUrl: String? = null,
 ) {
@@ -106,36 +105,34 @@ fun AccountAvatar(
         }
     var imageLoaded by remember(resolvedAvatarUrl) { mutableStateOf(false) }
 
-    Box(modifier = modifier.size(size)) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(bgColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (!imageLoaded) {
-                Text(
-                    text = initials,
-                    color = contrastingForegroundFor(bgColor),
-                    style =
-                        MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = (size.value * 0.38f).sp,
-                        ),
-                )
-            }
-            if (resolvedAvatarUrl != null) {
-                AsyncImage(
-                    model = resolvedAvatarUrl,
-                    contentDescription = name ?: email,
-                    contentScale = ContentScale.Crop,
-                    onSuccess = { imageLoaded = true },
-                    onError = { imageLoaded = false },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+    Box(
+        modifier =
+            modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(bgColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!imageLoaded) {
+            Text(
+                text = initials,
+                color = contrastingForegroundFor(bgColor),
+                style =
+                    MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = (size.value * 0.38f).sp,
+                    ),
+            )
+        }
+        if (resolvedAvatarUrl != null) {
+            AsyncImage(
+                model = resolvedAvatarUrl,
+                contentDescription = name ?: email,
+                contentScale = ContentScale.Crop,
+                onSuccess = { imageLoaded = true },
+                onError = { imageLoaded = false },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

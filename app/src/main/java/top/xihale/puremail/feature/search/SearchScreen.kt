@@ -89,7 +89,6 @@ import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveCenteredRowContainer
@@ -140,11 +139,6 @@ fun SearchScreen(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     var showFiltersSheet by remember { mutableStateOf(false) }
-
-    val accountColorById =
-        remember(accounts) {
-            accounts.associate { it.id to accountColorFromArgb(it.color) }
-        }
 
     LaunchedEffect(Unit) {
         if (viewModel.consumeInitialFocusRequest()) {
@@ -484,7 +478,6 @@ fun SearchScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        val showAccountDot = accounts.size > 1
                         val reduceMotion = LocalReduceMotion.current
                         val resultFadeSpec = PureMailMotion.fastEffectsSpec<Float>()
                         val highlightTerms = uiState.filters.freeTerms
@@ -531,16 +524,9 @@ fun SearchScreen(
                                     key = { "${it.mailboxId}:${it.email.id}" },
                                     contentType = { "search_hit" },
                                 ) { hit ->
-                                    val dotColor =
-                                        if (showAccountDot) {
-                                            accountColorById[hit.email.accountId]
-                                        } else {
-                                            null
-                                        }
                                     SearchHitRow(
                                         hit = hit,
                                         highlightTerms = highlightTerms,
-                                        accountDotColor = dotColor,
                                         showContactPicture = settings.contactPictures,
                                         timeFormat = settings.timeFormat,
                                         density = settings.inboxDensity,
@@ -947,7 +933,6 @@ private fun SearchOnServerCard(
 internal fun SearchHitRow(
     hit: SearchHit,
     highlightTerms: List<String>,
-    accountDotColor: androidx.compose.ui.graphics.Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
     onClick: () -> Unit,
@@ -1011,7 +996,6 @@ internal fun SearchHitRow(
                 name = senderName,
                 email = senderEmail,
                 size = densityMetrics.avatarSize,
-                accountDotColor = accountDotColor,
                 showContactPicture = showContactPicture,
             )
             Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
