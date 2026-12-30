@@ -151,8 +151,8 @@ The `main` branch ruleset is declaratively defined in `.github/rulesets/main-ci-
 requires the single **`CI Gate`** status check (`ci-gate` in `.github/workflows/test.yml`, GitHub
 Actions integration) to pass before merge, while blocking force pushes and branch deletion.
 `ci-gate` runs with `if: always()`, depends on all CI jobs in `.github/workflows/test.yml` (`core`,
-`core-integration`, `android`, `push-relay`, `push-relay-docker`), and fails if any upstream job
-does not conclude with `success`.
+`core-integration`, `core-stalwart-integration`, `android`, `push-relay`, `push-relay-docker`), and
+fails if any upstream job does not conclude with `success`.
 
 - Audit workflow and ruleset governance in read-only mode with
   `./tools/configure-github-ci.sh --check` (or `--repo OWNER/REPO`), audit workflow activation only
@@ -212,6 +212,16 @@ tools/mail-server/mail-server.sh start # or: just greenmail
 cd core
 OPENMAILBOX_TEST_CA="$(cat ../tools/mail-server/.certificates/ca.pem)" \
   cargo test -p mail-sync --test greenmail --features test-ca --locked -- --ignored
+```
+
+To run the ignored `mail-sync` Stalwart integration tests (matching the `core-stalwart-integration` CI job):
+
+```bash
+docker compose --profile oauth config -q
+tools/mail-server/mail-server.sh oauth # or: just stalwart
+cd core
+OPENMAILBOX_TEST_CA="$(cat ../tools/mail-server/.certificates/ca.pem)" \
+  cargo test -p mail-sync --test stalwart --features test-ca --locked -- --ignored
 ```
 
 Stop the container afterward with `tools/mail-server/mail-server.sh stop` (or `just stop`).

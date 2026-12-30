@@ -35,7 +35,7 @@ async fn stalwart_sends_message_previews() {
     };
     let mut connection = proto_imap::connect(
         &imap,
-        "carol@example.com",
+        "alice@example.com",
         &mail_model::Credential::Password("secret-password".into()),
     )
     .await
@@ -49,14 +49,22 @@ async fn stalwart_sends_message_previews() {
         .into_iter()
         .take(50)
         .collect();
+    assert!(!batch.is_empty());
     let summaries = connection.fetch_summaries(&batch).await.unwrap();
     assert_eq!(summaries.len(), batch.len());
-    assert!(summaries.iter().all(|summary| {
-        summary.text.is_empty()
-            && !summary.header.is_empty()
-            && summary
-                .preview
-                .as_deref()
-                .is_some_and(|preview| !preview.is_empty())
-    }));
+    for summary in &summaries {
+        assert!(
+            summary.text.is_empty()
+                && !summary.header.is_empty()
+                && summary
+                    .preview
+                    .as_deref()
+                    .is_some_and(|preview| !preview.is_empty()),
+            "unexpected summary for uid {}: text_len={}, header_len={}, preview={:?}",
+            summary.uid,
+            summary.text.len(),
+            summary.header.len(),
+            summary.preview
+        );
+    }
 }

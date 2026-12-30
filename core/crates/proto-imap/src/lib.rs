@@ -2849,6 +2849,7 @@ fn is_real_attachment_part(
 
 fn exceeds_paren_depth(raw: &[u8], max_depth: usize) -> bool {
     let mut depth = 0usize;
+    let mut seen_open = false;
     let mut at = 0usize;
     while let Some(&byte) = raw.get(at) {
         match byte {
@@ -2885,6 +2886,7 @@ fn exceeds_paren_depth(raw: &[u8], max_depth: usize) -> bool {
                 at += 1;
             }
             b'(' => {
+                seen_open = true;
                 depth += 1;
                 if depth > max_depth {
                     return true;
@@ -2894,6 +2896,9 @@ fn exceeds_paren_depth(raw: &[u8], max_depth: usize) -> bool {
             b')' => {
                 depth = depth.saturating_sub(1);
                 at += 1;
+                if seen_open && depth == 0 {
+                    return false;
+                }
             }
             _ => at += 1,
         }
@@ -3432,6 +3437,18 @@ mod regression_tests {
             MAX_BODYSTRUCTURE_DEPTH
         ));
         assert!(preview_in(quoted.as_bytes()).is_some());
+
+        // Trailing truncated bytes from a subsequent FETCH in the same read buffer
+        // must not cause exceeds_paren_depth to reject the complete leading FETCH.
+        let buffered = concat!(
+            "* 1 FETCH (UID 1 PREVIEW {5}\r\nhello)\r\n",
+            "* 2 FETCH (UID 2 BODY[HEADER.FIELDS (SUBJECT)] {300}\r\nSubject: truncated"
+        );
+        assert!(!exceeds_paren_depth(
+            buffered.as_bytes(),
+            MAX_BODYSTRUCTURE_DEPTH
+        ));
+        assert_eq!(preview_in(buffered.as_bytes()).as_deref(), Some("hello"));
     }
 
     #[tokio::test]
