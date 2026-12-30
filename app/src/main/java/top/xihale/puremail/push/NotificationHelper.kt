@@ -1163,17 +1163,17 @@ class NotificationHelper(
         }
     }
 
-    fun notifyInlineReplyFailed(
-        emailId: String,
-        recipient: String,
-        subject: String,
-        draftSaved: Boolean,
-        redactContent: Boolean = false,
+    private fun postFailureAlert(
+        notificationId: Int,
+        title: String,
+        bodyText: String,
+        bigText: String = bodyText,
+        redactContent: Boolean,
+        configureBuilder: NotificationCompat.Builder.() -> Unit = {},
     ) {
         if (!hasNotificationPermission()) return
         ensureChannels()
 
-        val notificationId = notificationIdForEmail("inline_reply_failed:$emailId")
         val openAppIntent =
             Intent(appContext, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -1186,6 +1186,37 @@ class NotificationHelper(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
+        val failureConfig = buildInlineReplyFailureNotificationConfig()
+        val builder =
+            NotificationCompat
+                .Builder(appContext, failureConfig.channelId)
+                .setSmallIcon(R.drawable.ic_stat_puremail)
+                .setContentTitle(title)
+                .setContentText(bodyText)
+                .setCategory(failureConfig.category)
+                .setPriority(failureConfig.priority)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setAutoCancel(true)
+                .setContentIntent(openPending)
+
+        if (redactContent) {
+            builder.setPublicVersion(buildPublicRedactedNotification(count = 1, channelId = failureConfig.channelId))
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+        }
+
+        builder.configureBuilder()
+        notificationManager.notify(notificationId, builder.build())
+    }
+
+    fun notifyInlineReplyFailed(
+        emailId: String,
+        recipient: String,
+        subject: String,
+        draftSaved: Boolean,
+        redactContent: Boolean = false,
+    ) {
+        val notificationId = notificationIdForEmail("inline_reply_failed:$emailId")
         val resolvedRecipient = recipient.ifBlank { appContext.getString(R.string.unknown_sender) }
         val bodyText =
             if (redactContent) {
@@ -1206,26 +1237,13 @@ class NotificationHelper(
                 bodyText
             }
 
-        val failureConfig = buildInlineReplyFailureNotificationConfig()
-        val builder =
-            NotificationCompat
-                .Builder(appContext, failureConfig.channelId)
-                .setSmallIcon(R.drawable.ic_stat_puremail)
-                .setContentTitle(appContext.getString(R.string.notif_inline_reply_failed_title))
-                .setContentText(bodyText)
-                .setCategory(failureConfig.category)
-                .setPriority(failureConfig.priority)
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setAutoCancel(true)
-                .setContentIntent(openPending)
-
-        if (redactContent) {
-            builder.setPublicVersion(buildPublicRedactedNotification(count = 1, channelId = failureConfig.channelId))
-        } else {
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
-        }
-
-        notificationManager.notify(notificationId, builder.build())
+        postFailureAlert(
+            notificationId = notificationId,
+            title = appContext.getString(R.string.notif_inline_reply_failed_title),
+            bodyText = bodyText,
+            bigText = bigText,
+            redactContent = redactContent,
+        )
     }
 
     fun notifyActionFailed(
@@ -1235,22 +1253,7 @@ class NotificationHelper(
         retryIntent: Intent? = null,
         redactContent: Boolean = false,
     ) {
-        if (!hasNotificationPermission()) return
-        ensureChannels()
-
         val notificationId = actionFailureNotificationId(action, targetId)
-        val openAppIntent =
-            Intent(appContext, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-        val openPending =
-            PendingIntent.getActivity(
-                appContext,
-                NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_OPEN),
-                openAppIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-
         val actionLabel = appContext.getString(actionFailureLabelResId(action))
         val isStreamAction =
             action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST ||
@@ -1274,41 +1277,27 @@ class NotificationHelper(
                 appContext.getString(R.string.notif_action_failed_open_app_body, actionLabel, resolvedTargetLabel)
             }
 
-        val failureConfig = buildInlineReplyFailureNotificationConfig()
-        val builder =
-            NotificationCompat
-                .Builder(appContext, failureConfig.channelId)
-                .setSmallIcon(R.drawable.ic_stat_puremail)
-                .setContentTitle(title)
-                .setContentText(bodyText)
-                .setCategory(failureConfig.category)
-                .setPriority(failureConfig.priority)
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setAutoCancel(true)
-                .setContentIntent(openPending)
-
-        if (redactContent) {
-            builder.setPublicVersion(buildPublicRedactedNotification(count = 1, channelId = failureConfig.channelId))
-        } else {
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+        postFailureAlert(
+            notificationId = notificationId,
+            title = title,
+            bodyText = bodyText,
+            redactContent = redactContent,
+        ) {
+            if (!redactContent && retryIntent != null) {
+                val retryBroadcast =
+                    Intent(retryIntent).apply {
+                        putExtra(EXTRA_FAILURE_NOTIFICATION_ID, notificationId)
+                    }
+                val retryPending =
+                    PendingIntent.getBroadcast(
+                        appContext,
+                        NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_MARK_READ),
+                        retryBroadcast,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                addAction(0, appContext.getString(R.string.error_action_retry), retryPending)
+            }
         }
-
-        if (!redactContent && retryIntent != null) {
-            val retryBroadcast =
-                Intent(retryIntent).apply {
-                    putExtra(EXTRA_FAILURE_NOTIFICATION_ID, notificationId)
-                }
-            val retryPending =
-                PendingIntent.getBroadcast(
-                    appContext,
-                    NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_MARK_READ),
-                    retryBroadcast,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-            builder.addAction(0, appContext.getString(R.string.error_action_retry), retryPending)
-        }
-
-        notificationManager.notify(notificationId, builder.build())
     }
 
     fun cancelNotification(notificationId: Int) {
