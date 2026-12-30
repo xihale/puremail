@@ -185,6 +185,27 @@ class NotificationHelperRuntimeTest {
     }
 
     @Test
+    fun notifyInlineReplyFailed_skipsPostingWithoutNotificationPermission() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val nm = app.getSystemService(NotificationManager::class.java)
+        val helper = NotificationHelper(app)
+
+        helper.notifyInlineReplyFailed(
+            emailId = "email-denied",
+            recipient = "alice@example.com",
+            subject = "Blocked Inline Reply",
+            draftSaved = true,
+        )
+
+        val expectedId = NotificationHelper.notificationIdForEmail("inline_reply_failed:email-denied")
+        val posted = shadowOf(nm).getNotification(expectedId)
+        assertNull(posted)
+    }
+
+    @Test
     fun notifyActionFailed_skipsPostingWithoutNotificationPermission() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
