@@ -45,6 +45,7 @@ import top.xihale.puremail.data.AppContainer
 import top.xihale.puremail.data.BootState
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.feature.attachment.AttachmentNavQueue
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.security.AppLockOverlay
@@ -93,7 +94,27 @@ object RouteLaunchState {
         return synchronized(threadQueuesLock) { threadQueues[queueId] }
     }
 
+    private val attachmentQueuesLock = Any()
+    private val attachmentQueues =
+        object : LinkedHashMap<String, AttachmentNavQueue>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AttachmentNavQueue>?): Boolean = size > MAX_CACHED_ATTACHMENT_QUEUES
+        }
+    private var attachmentQueueSequence: Long = 0L
+
+    fun registerAttachmentQueue(queue: AttachmentNavQueue): String =
+        synchronized(attachmentQueuesLock) {
+            val id = "aq_${++attachmentQueueSequence}"
+            attachmentQueues[id] = queue
+            id
+        }
+
+    fun getAttachmentQueue(queueId: String?): AttachmentNavQueue? {
+        if (queueId == null) return null
+        return synchronized(attachmentQueuesLock) { attachmentQueues[queueId] }
+    }
+
     private const val MAX_CACHED_THREAD_QUEUES = 8
+    private const val MAX_CACHED_ATTACHMENT_QUEUES = 8
 }
 
 /**

@@ -145,6 +145,8 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.feature.attachment.AttachmentNavQueue
+import top.xihale.puremail.feature.attachment.AttachmentQueueItem
 import top.xihale.puremail.feature.filters.DateRangePreset
 import top.xihale.puremail.feature.filters.FiltersSheet
 import top.xihale.puremail.feature.filters.inferDatePreset
@@ -357,7 +359,7 @@ fun MailboxScreen(
     onOpenOutbox: () -> Unit = {},
     onReply: ((threadId: String, mailboxId: String, emailId: String, replyAll: Boolean) -> Unit)? = null,
     onForward: ((threadId: String, mailboxId: String, emailId: String) -> Unit)? = null,
-    onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)? = null,
+    onOpenAttachment: ((emailId: String, attachment: Attachment, queue: AttachmentNavQueue) -> Unit)? = null,
     activeDetailTarget: DetailPaneTarget? = null,
     suspendDetailReconciliation: Boolean = false,
     twoPaneDetailPane: (@Composable () -> Unit)? = null,
@@ -2309,6 +2311,31 @@ fun MailboxScreen(
                 thread = targetThread,
                 onSelectAttachment = { attachment ->
                     attachmentSheetThread = null
+                    val selectedItem =
+                        AttachmentQueueItem(
+                            emailId = attachment.emailId,
+                            attachmentIndex = attachment.index,
+                            filename = attachment.filename,
+                            mimeType = attachment.mimeType,
+                            sizeBytes = attachment.size,
+                        )
+                    val queueItems =
+                        targetThread.attachments
+                            .filter { it.emailId.isNotBlank() }
+                            .map { sibling ->
+                                AttachmentQueueItem(
+                                    emailId = sibling.emailId,
+                                    attachmentIndex = sibling.index,
+                                    filename = sibling.filename,
+                                    mimeType = sibling.mimeType,
+                                    sizeBytes = sibling.size,
+                                )
+                            }
+                    val queue =
+                        AttachmentNavQueue.fromItems(
+                            items = queueItems,
+                            selected = selectedItem,
+                        )
                     onOpenAttachment(
                         attachment.emailId,
                         Attachment(
@@ -2317,6 +2344,7 @@ fun MailboxScreen(
                             mimeType = attachment.mimeType,
                             size = attachment.size,
                         ),
+                        queue,
                     )
                 },
                 onDismiss = { attachmentSheetThread = null },
@@ -3765,7 +3793,7 @@ private fun MailboxThreadRow(
     rowState: MailboxThreadRowState,
     isSelectionMode: Boolean,
     settings: UserSettings,
-    onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)?,
+    onOpenAttachment: ((emailId: String, attachment: Attachment, queue: AttachmentNavQueue) -> Unit)?,
     onShowAttachmentsSheet: (ThreadSummary) -> Unit,
     onCopyVerificationCode: (String) -> Unit,
     modifier: Modifier = Modifier,

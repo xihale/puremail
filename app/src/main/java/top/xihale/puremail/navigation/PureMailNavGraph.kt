@@ -45,7 +45,10 @@ import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
 import top.xihale.puremail.feature.accounts.AddAccountCredentialsScreen
 import top.xihale.puremail.feature.accounts.AddAccountProviderScreen
 import top.xihale.puremail.feature.accounts.EmailProvider
+import top.xihale.puremail.feature.attachment.AttachmentNavQueue
 import top.xihale.puremail.feature.attachment.AttachmentPreviewScreen
+import top.xihale.puremail.feature.attachment.AttachmentQueueItem
+import top.xihale.puremail.feature.attachment.resolveAttachmentQueue
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.ComposeScreen
@@ -173,6 +176,7 @@ sealed interface Route {
         val mimeType: String,
         val sizeBytes: Double = 0.0,
         val emlFilePath: String? = null,
+        val queueId: String? = null,
     ) : Route
 
     @Serializable
@@ -982,7 +986,13 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
-                    onOpenAttachment = { emailId, attachment ->
+                    onOpenAttachment = { emailId, attachment, queue ->
+                        val queueId =
+                            if (queue.items.size > 1) {
+                                RouteLaunchState.registerAttachmentQueue(queue)
+                            } else {
+                                null
+                            }
                         onNavigate(
                             Route.Attachment(
                                 emailId = emailId,
@@ -990,6 +1000,7 @@ fun PureMailRouteContent(
                                 filename = attachment.filename,
                                 mimeType = attachment.mimeType,
                                 sizeBytes = attachment.size,
+                                queueId = queueId,
                             ),
                         )
                     },
@@ -1131,7 +1142,13 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
-                    onOpenAttachment = { emailId, attachment ->
+                    onOpenAttachment = { emailId, attachment, queue ->
+                        val queueId =
+                            if (queue.items.size > 1) {
+                                RouteLaunchState.registerAttachmentQueue(queue)
+                            } else {
+                                null
+                            }
                         onNavigate(
                             Route.Attachment(
                                 emailId = emailId,
@@ -1139,6 +1156,7 @@ fun PureMailRouteContent(
                                 filename = attachment.filename,
                                 mimeType = attachment.mimeType,
                                 sizeBytes = attachment.size,
+                                queueId = queueId,
                             ),
                         )
                     },
@@ -1197,7 +1215,13 @@ fun PureMailRouteContent(
                     settings = settings,
                     bulkAttachmentExporter = bulkAttachmentExporter,
                     onBack = onNavigateBack,
-                    onOpenAttachment = { emlPath, attachment ->
+                    onOpenAttachment = { emlPath, attachment, queue ->
+                        val queueId =
+                            if (queue.items.size > 1) {
+                                RouteLaunchState.registerAttachmentQueue(queue)
+                            } else {
+                                null
+                            }
                         onNavigate(
                             Route.Attachment(
                                 emailId = null,
@@ -1206,6 +1230,7 @@ fun PureMailRouteContent(
                                 mimeType = attachment.mimeType,
                                 sizeBytes = attachment.size,
                                 emlFilePath = emlPath,
+                                queueId = queueId,
                             ),
                         )
                     },
@@ -1213,6 +1238,21 @@ fun PureMailRouteContent(
             }
 
             is Route.Attachment -> {
+                val attachmentQueue =
+                    remember(route.queueId, route.emailId, route.emlFilePath, route.attachmentIndex) {
+                        resolveAttachmentQueue(
+                            registeredQueue = RouteLaunchState.getAttachmentQueue(route.queueId),
+                            fallbackItem =
+                                AttachmentQueueItem(
+                                    emailId = route.emailId,
+                                    emlFilePath = route.emlFilePath,
+                                    attachmentIndex = route.attachmentIndex,
+                                    filename = route.filename,
+                                    mimeType = route.mimeType,
+                                    sizeBytes = route.sizeBytes,
+                                ),
+                        )
+                    }
                 AttachmentPreviewScreen(
                     mailRepository = mailRepository,
                     emailId = route.emailId,
@@ -1221,6 +1261,7 @@ fun PureMailRouteContent(
                     mimeType = route.mimeType,
                     sizeBytes = route.sizeBytes,
                     emlFilePath = route.emlFilePath,
+                    queue = attachmentQueue,
                     onBack = onNavigateBack,
                 )
             }

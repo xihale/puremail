@@ -119,7 +119,7 @@ class MessageFileScreenTest {
                     filePath = "/tmp/review.eml",
                     settings = UserSettings(timeFormat = TimeFormatPreference.H24),
                     onBack = {},
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                 )
             }
         }
@@ -183,7 +183,7 @@ class MessageFileScreenTest {
                     mailRepository = repo,
                     filePath = "/tmp/invite.eml",
                     onBack = {},
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                 )
             }
         }
@@ -280,7 +280,7 @@ class MessageFileScreenTest {
                     filePath = "/tmp/remote.eml",
                     settings = currentSettings,
                     onBack = {},
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                 )
             }
         }
@@ -323,7 +323,7 @@ class MessageFileScreenTest {
                     mailRepository = repo,
                     filePath = "/tmp/receipt.eml",
                     onBack = {},
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                 )
             }
         }
@@ -379,7 +379,7 @@ class MessageFileScreenTest {
                     mailRepository = repo,
                     filePath = "/tmp/retry.eml",
                     onBack = {},
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                 )
             }
         }
@@ -415,7 +415,7 @@ class MessageFileScreenTest {
                     mailRepository = repo,
                     filePath = "/tmp/find-test.eml",
                     onBack = {},
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                 )
             }
         }
@@ -528,7 +528,7 @@ class MessageFileScreenTest {
                     mailRepository = repo,
                     filePath = "/tmp/package.eml",
                     onBack = {},
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                     exportToDownloads = { _, sourcePath, filename, _ ->
                         assertTrue("Expected extracted file to exist during export", File(sourcePath).exists())
                         exportedFilenames += filename
@@ -612,7 +612,7 @@ class MessageFileScreenTest {
                     mailRepository = repo,
                     filePath = "/tmp/partial.eml",
                     onBack = {},
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                     exportToDownloads = { _, _, filename, _ ->
                         exportedFilenames += filename
                         if (filename == "export-fail.txt" && failExport) {
@@ -691,7 +691,7 @@ class MessageFileScreenTest {
                     mailRepository = repo,
                     filePath = "/tmp/missing.eml",
                     onBack = {},
-                    onOpenAttachment = { _, _ -> },
+                    onOpenAttachment = { _, _, _ -> },
                 )
             }
         }
@@ -773,7 +773,7 @@ class MessageFileScreenTest {
                             mailRepository = repo,
                             filePath = "/tmp/resilient.eml",
                             onBack = {},
-                            onOpenAttachment = { _, _ -> },
+                            onOpenAttachment = { _, _, _ -> },
                             bulkAttachmentExporter = sharedExporter,
                             exportToDownloads = { _, _, filename, _ ->
                                 exportedFilenames += filename
