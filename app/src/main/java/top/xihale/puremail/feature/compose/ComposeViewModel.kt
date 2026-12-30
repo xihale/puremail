@@ -5460,81 +5460,35 @@ class ComposeViewModel(
             )
         }
         if (undoDelaySeconds > 0) {
-            operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                saveMutex.withLock {
-                    val lockedState = _uiState.value
-                    val lockedDraft = buildDraft(lockedState, accountId)
-                    val restoreParams = snapshotToInitialParams(lockedState, accountId)
-                    val lockedAttachmentsSnapshot = lockedState.attachments
-                    runSuspendCatching {
-                        mailRepository.sendWithUndo(
-                            draft = lockedDraft,
-                            holdMs = undoDelaySeconds * 1_000L,
-                            localDraftId = lockedState.localDraftId,
-                            replaceOutboxOpId = lockedState.outboxOpId,
-                            onUndo = { onUndoSend(restoreParams) },
-                            onCommitted = { cleanupStagedAttachments(lockedAttachmentsSnapshot) },
-                        )
-                    }.onSuccess {
-                        outboxCommitHandedOffToUndo = lockedState.outboxOpId != null
-                        clearSavedState()
-                        _uiState.update {
-                            it.copy(
-                                status = ComposeStatus.Sent,
-                                hasUnsavedChanges = false,
-                                localDraftId = null,
-                                outboxOpId = null,
-                            )
-                        }
-                    }.onFailure { err ->
-                        val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
-                        _uiState.update {
-                            it.copy(
-                                status = ComposeStatus.Editing,
-                                error = info.message,
-                                errorResId = info.resId,
-                                errorArg = info.arg,
-                            )
-                        }
-                    }
-                }
+            dispatchDraft(
+                accountId = accountId,
+                successStatus = ComposeStatus.Sent,
+                cleanupAttachmentsOnSuccess = false,
+                handOffOutboxToUndoOnSuccess = true,
+            ) { lockedState, lockedDraft, attachmentsSnapshot ->
+                val restoreParams = snapshotToInitialParams(lockedState, accountId)
+                mailRepository.sendWithUndo(
+                    draft = lockedDraft,
+                    holdMs = undoDelaySeconds * 1_000L,
+                    localDraftId = lockedState.localDraftId,
+                    replaceOutboxOpId = lockedState.outboxOpId,
+                    onUndo = { onUndoSend(restoreParams) },
+                    onCommitted = { cleanupStagedAttachments(attachmentsSnapshot) },
+                )
             }
             return
         }
-        operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            saveMutex.withLock {
-                val lockedState = _uiState.value
-                val lockedDraft = buildDraft(lockedState, accountId)
-                val attachmentsSnapshot = lockedState.attachments
-                runSuspendCatching {
-                    mailRepository.send(
-                        draft = lockedDraft,
-                        localDraftId = lockedState.localDraftId,
-                        replaceOutboxOpId = lockedState.outboxOpId,
-                    )
-                }.onSuccess {
-                    clearSavedState()
-                    cleanupStagedAttachments(attachmentsSnapshot)
-                    _uiState.update {
-                        it.copy(
-                            status = ComposeStatus.Queued,
-                            hasUnsavedChanges = false,
-                            localDraftId = null,
-                            outboxOpId = null,
-                        )
-                    }
-                }.onFailure { err ->
-                    val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
-                    _uiState.update {
-                        it.copy(
-                            status = ComposeStatus.Editing,
-                            error = info.message,
-                            errorResId = info.resId,
-                            errorArg = info.arg,
-                        )
-                    }
-                }
-            }
+        dispatchDraft(
+            accountId = accountId,
+            successStatus = ComposeStatus.Queued,
+            cleanupAttachmentsOnSuccess = true,
+            handOffOutboxToUndoOnSuccess = false,
+        ) { lockedState, lockedDraft, _ ->
+            mailRepository.send(
+                draft = lockedDraft,
+                localDraftId = lockedState.localDraftId,
+                replaceOutboxOpId = lockedState.outboxOpId,
+            )
         }
     }
 
@@ -5638,24 +5592,50 @@ class ComposeViewModel(
                 errorArg = null,
             )
         }
+        dispatchDraft(
+            accountId = accountId,
+            successStatus = ComposeStatus.Queued,
+            cleanupAttachmentsOnSuccess = true,
+            handOffOutboxToUndoOnSuccess = false,
+        ) { lockedState, lockedDraft, _ ->
+            mailRepository.scheduleSend(
+                draft = lockedDraft,
+                scheduledAtMillis = scheduledAtMillis,
+                localDraftId = lockedState.localDraftId,
+                replaceOutboxOpId = lockedState.outboxOpId,
+            )
+        }
+    }
+
+    private fun dispatchDraft(
+        accountId: String,
+        successStatus: ComposeStatus,
+        cleanupAttachmentsOnSuccess: Boolean,
+        handOffOutboxToUndoOnSuccess: Boolean,
+        dispatch: suspend (
+            lockedState: ComposeUiState,
+            lockedDraft: Draft,
+            attachmentsSnapshot: List<OutgoingAttachment>,
+        ) -> Unit,
+    ) {
         operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             saveMutex.withLock {
                 val lockedState = _uiState.value
                 val lockedDraft = buildDraft(lockedState, accountId)
                 val attachmentsSnapshot = lockedState.attachments
                 runSuspendCatching {
-                    mailRepository.scheduleSend(
-                        draft = lockedDraft,
-                        scheduledAtMillis = scheduledAtMillis,
-                        localDraftId = lockedState.localDraftId,
-                        replaceOutboxOpId = lockedState.outboxOpId,
-                    )
+                    dispatch(lockedState, lockedDraft, attachmentsSnapshot)
                 }.onSuccess {
+                    if (handOffOutboxToUndoOnSuccess) {
+                        outboxCommitHandedOffToUndo = lockedState.outboxOpId != null
+                    }
                     clearSavedState()
-                    cleanupStagedAttachments(attachmentsSnapshot)
+                    if (cleanupAttachmentsOnSuccess) {
+                        cleanupStagedAttachments(attachmentsSnapshot)
+                    }
                     _uiState.update {
                         it.copy(
-                            status = ComposeStatus.Queued,
+                            status = successStatus,
                             hasUnsavedChanges = false,
                             localDraftId = null,
                             outboxOpId = null,
