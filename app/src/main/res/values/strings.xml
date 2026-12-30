@@ -302,7 +302,6 @@
     <string name="search_back">Back</string>
     <string name="search_placeholder">Search mail</string>
     <string name="search_clear">Clear search</string>
-    <string name="search_scope_all_mail">All mail</string>
     <string name="search_empty_title">Search your mail</string>
     <string name="search_empty_subtitle">Offline search for subject, sender &amp; body</string>
     <string name="search_recent_header">Recent searches</string>
@@ -313,17 +312,35 @@
     <string name="search_has_attachment">Has attachment</string>
     <string name="search_failed">Search failed</string>
     <string name="search_clear_history">Clear all</string>
-    <string name="search_filter_from">From</string>
     <string name="search_filter_from_value">From: %1$s</string>
+    <string name="search_filter_to_value">To: %1$s</string>
     <string name="search_filter_unread">Unread</string>
     <string name="search_filter_date">Date</string>
     <string name="search_filter_date_after">After %1$s</string>
     <string name="search_filter_date_before">Before %1$s</string>
-    <string name="search_from_dialog_title">Filter by sender</string>
-    <string name="search_from_dialog_hint">Name or email address</string>
-    <string name="search_from_dialog_apply">Apply</string>
-    <string name="search_from_dialog_clear">Clear</string>
-    <string name="search_date_sheet_title">Filter by date</string>
+    <string name="search_filter_remove_cd">Remove %1$s filter</string>
+    <string name="search_filters_title">Search filters</string>
+    <string name="search_filters_button_cd">Search filters</string>
+    <string name="search_filters_section_scope">Scope</string>
+    <string name="search_filters_section_people">People</string>
+    <string name="search_filters_section_date">Date</string>
+    <string name="search_filters_section_flags">Flags</string>
+    <string name="search_filters_account_label">Account</string>
+    <string name="search_filters_all_accounts">All accounts</string>
+    <string name="search_filters_folder_label">Folder</string>
+    <string name="search_filters_all_folders">All folders</string>
+    <string name="search_filters_from_label">From</string>
+    <string name="search_filters_to_label">To</string>
+    <string name="search_filters_people_placeholder">Name or email</string>
+    <string name="search_filters_clear_from_cd">Clear sender filter</string>
+    <string name="search_filters_clear_to_cd">Clear recipient filter</string>
+    <string name="search_filters_date_custom">Custom range</string>
+    <string name="search_filters_date_custom_value">Custom range · %1$s</string>
+    <string name="search_filters_date_range_value">%1$s – %2$s</string>
+    <string name="search_filters_date_picker_title">Select date range</string>
+    <string name="search_filters_flag_starred">Starred</string>
+    <string name="search_filters_reset">Reset</string>
+    <string name="search_filters_apply">Apply</string>
     <string name="search_date_any">Any time</string>
     <string name="search_date_last_7_days">Last 7 days</string>
     <string name="search_date_last_30_days">Last 30 days</string>
@@ -1725,6 +1742,14 @@
     <plurals name="search_remote_found_count">
         <item quantity="one">Found %1$d older message on server</item>
         <item quantity="other">Found %1$d older messages on server</item>
+    </plurals>
+    <plurals name="search_filters_button_active_cd">
+        <item quantity="one">%1$d active search filter</item>
+        <item quantity="other">%1$d active search filters</item>
+    </plurals>
+    <plurals name="search_filters_active_count">
+        <item quantity="one">%1$d active</item>
+        <item quantity="other">%1$d active</item>
     </plurals>
     <plurals name="settings_accounts_reconnect_badge">
         <item quantity="one">%1$d reconnect</item>

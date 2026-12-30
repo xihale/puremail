@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.SearchHit
@@ -28,6 +29,7 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
+import java.time.LocalDate
 
 enum class SearchPhase {
     IDLE,
@@ -47,6 +49,7 @@ data class SearchUiState(
     val phase: SearchPhase = SearchPhase.IDLE,
     val completedQuery: String? = null,
     val scope: SearchScope = SearchScope.AllMail,
+    val scopeToAccountId: String? = null,
     val errorMessage: String? = null,
     @StringRes val errorMessageResId: Int? = null,
     val filters: ParsedSearchFilters = ParsedSearchFilters(),
@@ -58,6 +61,19 @@ data class SearchUiState(
 ) {
     val scopeToMailboxId: String?
         get() = (scope as? SearchScope.SingleMailbox)?.mailboxId
+
+    val activeFilterCount: Int
+        get() {
+            var count = 0
+            if (scope != SearchScope.AllMail || scopeToAccountId != null) count += 1
+            if (!filters.from.isNullOrBlank()) count += 1
+            if (!filters.to.isNullOrBlank()) count += 1
+            if (filters.hasDateFilter) count += 1
+            if (filters.hasAttachment) count += 1
+            if (filters.isUnread) count += 1
+            if (filters.isStarred && scope != SearchScope.UnifiedStarred) count += 1
+            return count
+        }
 }
 
 @OptIn(FlowPreview::class)
@@ -89,8 +105,12 @@ class SearchViewModel(
     val mailboxes: StateFlow<List<Mailbox>> = mailRepository.mailboxes
     val settings: StateFlow<UserSettings> = settingsRepository.settings
 
+    private val _contactSuggestions = MutableStateFlow<List<Address>>(emptyList())
+    val contactSuggestions: StateFlow<List<Address>> = _contactSuggestions.asStateFlow()
+
     private var searchJob: Job? = null
     private var remoteSearchJob: Job? = null
+    private var contactSuggestionJob: Job? = null
     private var initialFocusConsumed: Boolean = false
 
     fun consumeInitialFocusRequest(): Boolean {
@@ -161,12 +181,29 @@ class SearchViewModel(
     }
 
     fun setSearchScope(scope: SearchScope) {
-        if (_uiState.value.scope == scope) return
+        val nextAccountId =
+            when (scope) {
+                SearchScope.AllMail -> {
+                    null
+                }
+
+                is SearchScope.SingleMailbox -> {
+                    mailRepository.mailboxes.value
+                        .firstOrNull { it.id == scope.mailboxId }
+                        ?.accountId
+                }
+
+                else -> {
+                    _uiState.value.scopeToAccountId
+                }
+            }
+        if (_uiState.value.scope == scope && _uiState.value.scopeToAccountId == nextAccountId) return
         remoteSearchJob?.cancel()
         val currentQuery = _uiState.value.query.trim()
         _uiState.update { state ->
             state.clearRemoteSearchState().copy(
                 scope = scope,
+                scopeToAccountId = nextAccountId,
                 phase =
                     if (currentQuery.isNotEmpty()) {
                         if (state.results.isEmpty()) SearchPhase.LOADING_INITIAL else SearchPhase.REFRESHING
@@ -184,6 +221,43 @@ class SearchViewModel(
         }
     }
 
+    fun setAccountScope(accountId: String?) {
+        val state = _uiState.value
+        val nextScope =
+            if (accountId != null && state.scope is SearchScope.SingleMailbox) {
+                val mailbox = mailRepository.mailboxes.value.firstOrNull { it.id == state.scope.mailboxId }
+                if (mailbox?.accountId == accountId) state.scope else SearchScope.AllMail
+            } else {
+                state.scope
+            }
+        if (state.scope == nextScope && state.scopeToAccountId == accountId) return
+        remoteSearchJob?.cancel()
+        val currentQuery = state.query.trim()
+        _uiState.update { current ->
+            current.clearRemoteSearchState().copy(
+                scope = nextScope,
+                scopeToAccountId = accountId,
+                phase =
+                    if (currentQuery.isNotEmpty()) {
+                        if (current.results.isEmpty()) SearchPhase.LOADING_INITIAL else SearchPhase.REFRESHING
+                    } else {
+                        current.phase
+                    },
+            )
+        }
+        if (currentQuery.isNotEmpty()) {
+            searchJob?.cancel()
+            searchJob =
+                viewModelScope.launch {
+                    executeSearch(currentQuery, recordRecent = false)
+                }
+        }
+    }
+
+    fun clearScope() {
+        setSearchScope(SearchScope.AllMail)
+    }
+
     fun setMailboxScope(mailboxId: String?) {
         setSearchScope(mailboxId?.let { SearchScope.SingleMailbox(it) } ?: SearchScope.AllMail)
     }
@@ -196,12 +270,132 @@ class SearchViewModel(
         applyTransformedQuery(SearchQueryHelper.toggleUnread(_uiState.value.query))
     }
 
+    fun toggleStarred() {
+        applyTransformedQuery(SearchQueryHelper.toggleStarred(_uiState.value.query))
+    }
+
     fun setFromFilter(sender: String?) {
         applyTransformedQuery(SearchQueryHelper.setFrom(_uiState.value.query, sender))
     }
 
+    fun setToFilter(recipient: String?) {
+        applyTransformedQuery(SearchQueryHelper.setTo(_uiState.value.query, recipient))
+    }
+
+    fun setDateRange(
+        afterDate: LocalDate?,
+        beforeDate: LocalDate?,
+    ) {
+        applyTransformedQuery(SearchQueryHelper.setDateRange(_uiState.value.query, afterDate, beforeDate))
+    }
+
     fun applyDatePreset(preset: SearchDatePreset?) {
         applyTransformedQuery(SearchQueryHelper.applyDatePreset(_uiState.value.query, preset))
+    }
+
+    fun applySearchFilters(
+        scope: SearchScope = _uiState.value.scope,
+        accountId: String? = _uiState.value.scopeToAccountId,
+        from: String? = _uiState.value.filters.from,
+        to: String? = _uiState.value.filters.to,
+        hasAttachment: Boolean = _uiState.value.filters.hasAttachment,
+        isUnread: Boolean = _uiState.value.filters.isUnread,
+        isStarred: Boolean = _uiState.value.filters.isStarred,
+        afterDate: LocalDate? = SearchQueryHelper.parseIsoDate(_uiState.value.filters.afterDate),
+        beforeDate: LocalDate? = SearchQueryHelper.parseIsoDate(_uiState.value.filters.beforeDate),
+    ) {
+        remoteSearchJob?.cancel()
+        searchJob?.cancel()
+        val normalizedAccountId =
+            when (scope) {
+                is SearchScope.SingleMailbox -> {
+                    mailRepository.mailboxes.value
+                        .firstOrNull { it.id == scope.mailboxId }
+                        ?.accountId ?: accountId
+                }
+
+                else -> {
+                    accountId
+                }
+            }
+        val nextQuery =
+            SearchQueryHelper.applyFilters(
+                raw = _uiState.value.query,
+                from = from,
+                to = to,
+                hasAttachment = hasAttachment,
+                isUnread = isUnread,
+                isStarred = isStarred,
+                afterDate = afterDate,
+                beforeDate = beforeDate,
+            )
+        val parsed = SearchQueryHelper.parse(nextQuery)
+        if (nextQuery.isBlank()) {
+            _uiState.update { state ->
+                state
+                    .resetToIdle(query = nextQuery, filters = parsed)
+                    .copy(
+                        scope = scope,
+                        scopeToAccountId = normalizedAccountId,
+                    )
+            }
+            return
+        }
+        _uiState.update { state ->
+            state.clearRemoteSearchState().copy(
+                scope = scope,
+                scopeToAccountId = normalizedAccountId,
+                query = nextQuery,
+                filters = parsed,
+                phase = if (state.results.isEmpty()) SearchPhase.LOADING_INITIAL else SearchPhase.REFRESHING,
+                errorMessage = null,
+                errorMessageResId = null,
+            )
+        }
+        searchJob =
+            viewModelScope.launch {
+                executeSearch(nextQuery.trim(), recordRecent = false)
+            }
+    }
+
+    fun resetSearchFilters() {
+        applySearchFilters(
+            scope = SearchScope.AllMail,
+            accountId = null,
+            from = null,
+            to = null,
+            hasAttachment = false,
+            isUnread = false,
+            isStarred = false,
+            afterDate = null,
+            beforeDate = null,
+        )
+    }
+
+    fun onContactSuggestionQueryChange(query: String) {
+        contactSuggestionJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _contactSuggestions.value = emptyList()
+            return
+        }
+        contactSuggestionJob =
+            viewModelScope.launch {
+                delay(CONTACT_SUGGESTION_DEBOUNCE_MS)
+                runSuspendCatching {
+                    mailRepository.suggestAddresses(query = trimmed, limit = CONTACT_SUGGESTION_LIMIT)
+                }.onSuccess { suggestions ->
+                    _contactSuggestions.value = suggestions
+                }.onFailure { err ->
+                    Log.w(TAG, "Contact suggestions failed: ${err.message}", err)
+                    _contactSuggestions.value = emptyList()
+                }
+            }
+    }
+
+    fun clearContactSuggestions() {
+        contactSuggestionJob?.cancel()
+        _contactSuggestions.value = emptyList()
     }
 
     fun searchOnServer() {
@@ -209,7 +403,8 @@ class SearchViewModel(
         if (raw.isEmpty() || _uiState.value.isSearchingRemote) return
         remoteSearchJob?.cancel()
         val scope = _uiState.value.scope
-        val mailboxIds = resolveMailboxIds(scope)
+        val accountId = _uiState.value.scopeToAccountId
+        val mailboxIds = resolveMailboxIds(scope, accountId)
         val effectiveQuery = effectiveQueryForScope(raw, scope)
         _uiState.update {
             it.copy(
@@ -220,7 +415,7 @@ class SearchViewModel(
         remoteSearchJob =
             viewModelScope.launch {
                 runSuspendCatching {
-                    if (scope is SearchScope.UnifiedRole && mailboxIds.isEmpty()) {
+                    if (isExplicitlyEmptyScope(scope, accountId, mailboxIds)) {
                         RemoteSearchResult(hits = emptyList(), fetchedCount = 0, failedAccounts = emptyList())
                     } else {
                         mailRepository.searchRemote(query = effectiveQuery, limit = 50, mailboxIds = mailboxIds)
@@ -379,12 +574,21 @@ class SearchViewModel(
         }
     }
 
-    private fun resolveMailboxIds(scope: SearchScope): List<String> =
+    private fun resolveMailboxIds(
+        scope: SearchScope,
+        accountId: String?,
+    ): List<String> =
         when (scope) {
             SearchScope.AllMail,
             SearchScope.UnifiedStarred,
             -> {
-                emptyList()
+                if (accountId == null) {
+                    emptyList()
+                } else {
+                    mailRepository.mailboxes.value
+                        .filter { it.accountId == accountId }
+                        .map { it.id }
+                }
             }
 
             is SearchScope.SingleMailbox -> {
@@ -393,10 +597,19 @@ class SearchViewModel(
 
             is SearchScope.UnifiedRole -> {
                 mailRepository.mailboxes.value
-                    .filter { it.role == scope.role }
+                    .filter { it.role == scope.role && (accountId == null || it.accountId == accountId) }
                     .map { it.id }
             }
         }
+
+    private fun isExplicitlyEmptyScope(
+        scope: SearchScope,
+        accountId: String?,
+        mailboxIds: List<String>,
+    ): Boolean {
+        if (mailboxIds.isNotEmpty()) return false
+        return scope is SearchScope.UnifiedRole || (scope !is SearchScope.SingleMailbox && accountId != null)
+    }
 
     private fun effectiveQueryForScope(
         rawQuery: String,
@@ -409,14 +622,26 @@ class SearchViewModel(
 
     private fun affectsCurrentScope(changedIds: Set<String>): Boolean {
         if (changedIds.isEmpty()) return true
-        return when (val scope = _uiState.value.scope) {
+        val state = _uiState.value
+        val accountId = state.scopeToAccountId
+        return when (val scope = state.scope) {
             SearchScope.AllMail,
             SearchScope.UnifiedStarred,
-            -> true
+            -> {
+                if (accountId == null) {
+                    true
+                } else {
+                    resolveMailboxIds(scope, accountId).any { it in changedIds }
+                }
+            }
 
-            is SearchScope.SingleMailbox -> scope.mailboxId in changedIds
+            is SearchScope.SingleMailbox -> {
+                scope.mailboxId in changedIds
+            }
 
-            is SearchScope.UnifiedRole -> resolveMailboxIds(scope).any { it in changedIds }
+            is SearchScope.UnifiedRole -> {
+                resolveMailboxIds(scope, accountId).any { it in changedIds }
+            }
         }
     }
 
@@ -435,10 +660,11 @@ class SearchViewModel(
             }
         }
         val scope = _uiState.value.scope
-        val mailboxIds = resolveMailboxIds(scope)
+        val accountId = _uiState.value.scopeToAccountId
+        val mailboxIds = resolveMailboxIds(scope, accountId)
         val effectiveQuery = effectiveQueryForScope(query, scope)
         runSuspendCatching {
-            if (scope is SearchScope.UnifiedRole && mailboxIds.isEmpty()) {
+            if (isExplicitlyEmptyScope(scope, accountId, mailboxIds)) {
                 emptyList()
             } else {
                 mailRepository.search(query = effectiveQuery, limit = 50, mailboxIds = mailboxIds)
@@ -480,6 +706,8 @@ class SearchViewModel(
     companion object {
         private const val TAG = "SearchViewModel"
         private const val MAILBOX_CHANGE_DEBOUNCE_MS = 80L
+        private const val CONTACT_SUGGESTION_DEBOUNCE_MS = 150L
+        private const val CONTACT_SUGGESTION_LIMIT = 5
 
         fun factory(
             mailRepository: MailRepository,

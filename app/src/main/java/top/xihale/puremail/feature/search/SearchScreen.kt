@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -24,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
@@ -34,13 +32,12 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,8 +55,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -72,7 +73,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
-import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.data.InboxDensity
 import top.xihale.puremail.data.MailRepository
@@ -96,23 +98,16 @@ import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.InlineErrorBanner
-import top.xihale.puremail.ui.components.StationeryDialog
-import top.xihale.puremail.ui.components.StationeryDialogConfirmButton
-import top.xihale.puremail.ui.components.StationeryDialogDismissButton
-import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.resolveInboxListDensityMetrics
-import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
-import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.History
-import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.SearchOff
+import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.ui.motion.PureMailMotion
 
 private val SearchCardShape = RoundedCornerShape(16.dp)
@@ -139,47 +134,16 @@ fun SearchScreen(
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val contactSuggestions by viewModel.contactSuggestions.collectAsStateWithLifecycle()
     val queryFieldState = rememberSyncedTextFieldState(uiState.query, viewModel::onQueryChange)
 
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    var showFromDialog by remember { mutableStateOf(false) }
-    var showDateSheet by remember { mutableStateOf(false) }
+    var showFiltersSheet by remember { mutableStateOf(false) }
 
     val accountColorById =
         remember(accounts) {
             accounts.associate { it.id to accountColorFromArgb(it.color) }
-        }
-    val initialScopeLabel =
-        when (initialScope) {
-            SearchScope.AllMail -> {
-                null
-            }
-
-            is SearchScope.SingleMailbox -> {
-                remember(initialScope.mailboxId, mailboxes) {
-                    mailboxes.firstOrNull { it.id == initialScope.mailboxId }?.name
-                }
-            }
-
-            is SearchScope.UnifiedRole -> {
-                stringResource(
-                    when (initialScope.role) {
-                        MailboxRole.INBOX -> R.string.mailbox_role_inbox
-                        MailboxRole.DRAFTS -> R.string.mailbox_role_drafts
-                        MailboxRole.SENT -> R.string.mailbox_role_sent
-                        MailboxRole.ARCHIVE -> R.string.mailbox_role_archive
-                        MailboxRole.TRASH -> R.string.mailbox_role_trash
-                        MailboxRole.JUNK -> R.string.mailbox_role_junk
-                        MailboxRole.FLAGGED -> R.string.mailbox_role_flagged
-                        MailboxRole.ALL -> R.string.mailbox_role_all
-                    },
-                )
-            }
-
-            SearchScope.UnifiedStarred -> {
-                stringResource(R.string.mailbox_role_flagged)
-            }
         }
 
     LaunchedEffect(Unit) {
@@ -188,27 +152,39 @@ fun SearchScreen(
         }
     }
 
-    if (showFromDialog) {
-        FromFilterDialog(
-            initialSender = uiState.filters.from.orEmpty(),
-            onDismiss = { showFromDialog = false },
-            onApply = { sender ->
-                viewModel.setFromFilter(sender)
-                showFromDialog = false
+    if (showFiltersSheet) {
+        SearchFiltersBottomSheet(
+            initialScope = uiState.scope,
+            initialAccountId = uiState.scopeToAccountId,
+            initialFilters = uiState.filters,
+            accounts = accounts,
+            mailboxes = mailboxes,
+            contactSuggestions = contactSuggestions,
+            onContactQueryChange = viewModel::onContactSuggestionQueryChange,
+            onClearContactSuggestions = viewModel::clearContactSuggestions,
+            onDismiss = {
+                viewModel.clearContactSuggestions()
+                showFiltersSheet = false
             },
-            onClear = {
-                viewModel.setFromFilter(null)
-                showFromDialog = false
+            onReset = {
+                viewModel.clearContactSuggestions()
+                viewModel.resetSearchFilters()
+                showFiltersSheet = false
             },
-        )
-    }
-
-    if (showDateSheet) {
-        DateFilterBottomSheet(
-            onDismiss = { showDateSheet = false },
-            onSelectPreset = { preset ->
-                viewModel.applyDatePreset(preset)
-                showDateSheet = false
+            onApply = { scope, accountId, from, to, hasAttachment, isUnread, isStarred, afterDate, beforeDate ->
+                viewModel.clearContactSuggestions()
+                viewModel.applySearchFilters(
+                    scope = scope,
+                    accountId = accountId,
+                    from = from,
+                    to = to,
+                    hasAttachment = hasAttachment,
+                    isUnread = isUnread,
+                    isStarred = isStarred,
+                    afterDate = afterDate,
+                    beforeDate = beforeDate,
+                )
+                showFiltersSheet = false
             },
         )
     }
@@ -300,22 +276,33 @@ fun SearchScreen(
                                     )
                                 }
                             }
+                            SearchFiltersIconButton(
+                                activeFilterCount = uiState.activeFilterCount,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    showFiltersSheet = true
+                                },
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
-
-                    SearchFilterChipsRow(
-                        initialScope = initialScope,
-                        initialScopeLabel = initialScopeLabel,
-                        activeScope = uiState.scope,
-                        filters = uiState.filters,
-                        onSelectScope = viewModel::setSearchScope,
-                        onToggleHasAttachment = viewModel::toggleHasAttachment,
-                        onClickFrom = { showFromDialog = true },
-                        onToggleUnread = viewModel::toggleUnread,
-                        onClickDate = { showDateSheet = true },
-                    )
+                    if (uiState.activeFilterCount > 0) {
+                        Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+                        ActiveSearchFiltersStrip(
+                            scope = uiState.scope,
+                            scopeToAccountId = uiState.scopeToAccountId,
+                            filters = uiState.filters,
+                            accounts = accounts,
+                            mailboxes = mailboxes,
+                            onClearScope = viewModel::clearScope,
+                            onClearFrom = { viewModel.setFromFilter(null) },
+                            onClearTo = { viewModel.setToFilter(null) },
+                            onClearDate = { viewModel.setDateRange(null, null) },
+                            onToggleHasAttachment = viewModel::toggleHasAttachment,
+                            onToggleUnread = viewModel::toggleUnread,
+                            onToggleStarred = viewModel::toggleStarred,
+                        )
+                    }
                 }
             }
         },
@@ -607,129 +594,213 @@ fun SearchScreen(
 }
 
 @Composable
-private fun SearchFilterChipsRow(
-    initialScope: SearchScope,
-    initialScopeLabel: String?,
-    activeScope: SearchScope,
-    filters: ParsedSearchFilters,
-    onSelectScope: (SearchScope) -> Unit,
-    onToggleHasAttachment: () -> Unit,
-    onClickFrom: () -> Unit,
-    onToggleUnread: () -> Unit,
-    onClickDate: () -> Unit,
+private fun SearchFiltersIconButton(
+    activeFilterCount: Int,
+    onClick: () -> Unit,
 ) {
-    val chipColors =
-        FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.primary,
-            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
-        )
-
-    val fromLabel =
-        filters.from?.let {
-            stringResource(R.string.search_filter_from_value, it)
-        } ?: stringResource(R.string.search_filter_from)
-
-    val dateLabel =
-        when {
-            filters.afterDate != null -> stringResource(R.string.search_filter_date_after, filters.afterDate)
-            filters.beforeDate != null -> stringResource(R.string.search_filter_date_before, filters.beforeDate)
-            else -> stringResource(R.string.search_filter_date)
+    val contentDesc =
+        if (activeFilterCount > 0) {
+            pluralStringResource(
+                R.plurals.search_filters_button_active_cd,
+                activeFilterCount,
+                activeFilterCount,
+            )
+        } else {
+            stringResource(R.string.search_filters_button_cd)
         }
+    IconButton(
+        onClick = onClick,
+        modifier =
+            Modifier
+                .size(48.dp)
+                .semantics { contentDescription = contentDesc }
+                .testTag("search_filters_button"),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (activeFilterCount > 0) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                androidx.compose.ui.graphics.Color.Transparent
+                            },
+                        ),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = null,
+                    tint =
+                        if (activeFilterCount > 0) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            if (activeFilterCount > 0) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 4.dp)
+                            .testTag("search_filters_badge"),
+                ) {
+                    Text(
+                        text = activeFilterCount.toString(),
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class ActiveFilterChipItem(
+    val key: String,
+    val label: String,
+    val onRemove: () -> Unit,
+)
+
+@Composable
+private fun ActiveSearchFiltersStrip(
+    scope: SearchScope,
+    scopeToAccountId: String?,
+    filters: ParsedSearchFilters,
+    accounts: List<Account>,
+    mailboxes: List<Mailbox>,
+    onClearScope: () -> Unit,
+    onClearFrom: () -> Unit,
+    onClearTo: () -> Unit,
+    onClearDate: () -> Unit,
+    onToggleHasAttachment: () -> Unit,
+    onToggleUnread: () -> Unit,
+    onToggleStarred: () -> Unit,
+) {
+    val locale = LocalLocale.current.platformLocale
+    val scopeChipLabel =
+        when {
+            scope != SearchScope.AllMail -> {
+                resolveScopeDisplayLabel(scope, mailboxes)
+            }
+
+            scopeToAccountId != null -> {
+                val account = accounts.firstOrNull { it.id == scopeToAccountId }
+                account?.displayName?.takeIf { it.isNotBlank() } ?: account?.email
+            }
+
+            else -> {
+                null
+            }
+        }
+    val fromChipLabel = filters.from?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.search_filter_from_value, it) }
+    val toChipLabel = filters.to?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.search_filter_to_value, it) }
+    val dateChipLabel =
+        if (filters.hasDateFilter) {
+            formatSearchDateFilterLabel(
+                afterDate = SearchQueryHelper.parseIsoDate(filters.afterDate),
+                beforeDate = SearchQueryHelper.parseIsoDate(filters.beforeDate),
+                locale = locale,
+            )
+        } else {
+            null
+        }
+    val attachmentLabel = if (filters.hasAttachment) stringResource(R.string.search_has_attachment) else null
+    val unreadLabel = if (filters.isUnread) stringResource(R.string.search_filter_unread) else null
+    val starredLabel =
+        if (filters.isStarred && scope != SearchScope.UnifiedStarred) {
+            stringResource(R.string.search_filters_flag_starred)
+        } else {
+            null
+        }
+
+    val activeItems =
+        buildList {
+            if (scopeChipLabel != null) {
+                add(ActiveFilterChipItem(key = "active_scope", label = scopeChipLabel, onRemove = onClearScope))
+            }
+            if (fromChipLabel != null) {
+                add(ActiveFilterChipItem(key = "active_from", label = fromChipLabel, onRemove = onClearFrom))
+            }
+            if (toChipLabel != null) {
+                add(ActiveFilterChipItem(key = "active_to", label = toChipLabel, onRemove = onClearTo))
+            }
+            if (dateChipLabel != null) {
+                add(ActiveFilterChipItem(key = "active_date", label = dateChipLabel, onRemove = onClearDate))
+            }
+            if (attachmentLabel != null) {
+                add(ActiveFilterChipItem(key = "active_attachment", label = attachmentLabel, onRemove = onToggleHasAttachment))
+            }
+            if (unreadLabel != null) {
+                add(ActiveFilterChipItem(key = "active_unread", label = unreadLabel, onRemove = onToggleUnread))
+            }
+            if (starredLabel != null) {
+                add(ActiveFilterChipItem(key = "active_starred", label = starredLabel, onRemove = onToggleStarred))
+            }
+        }
+
+    if (activeItems.isEmpty()) return
+
+    val chipColors =
+        InputChipDefaults.inputChipColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            trailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
 
     LazyRow(
         contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg),
         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-        modifier = Modifier.fillMaxWidth(),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("search_active_filters_strip"),
     ) {
-        item(key = "chip_all_mail") {
-            FilterChip(
-                selected = activeScope == SearchScope.AllMail,
-                onClick = { onSelectScope(SearchScope.AllMail) },
-                label = { Text(stringResource(R.string.search_scope_all_mail)) },
-                shape = CircleShape,
-                border = null,
-                colors = chipColors,
-            )
-        }
-        if (initialScope != SearchScope.AllMail && initialScopeLabel != null) {
-            item(key = "chip_scoped_mailbox") {
-                FilterChip(
-                    selected = activeScope == initialScope,
-                    onClick = { onSelectScope(initialScope) },
-                    label = { Text(initialScopeLabel) },
-                    shape = CircleShape,
-                    border = null,
-                    colors = chipColors,
-                )
-            }
-        }
-        item(key = "chip_has_attachment") {
-            FilterChip(
-                selected = filters.hasAttachment,
-                onClick = onToggleHasAttachment,
-                label = { Text(stringResource(R.string.search_has_attachment)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.AttachFile,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-                shape = CircleShape,
-                border = null,
-                colors = chipColors,
-            )
-        }
-        item(key = "chip_from") {
-            FilterChip(
-                selected = !filters.from.isNullOrBlank(),
-                onClick = onClickFrom,
+        items(items = activeItems, key = { it.key }) { item ->
+            val removeDescription = stringResource(R.string.search_filter_remove_cd, item.label)
+            InputChip(
+                selected = true,
+                onClick = item.onRemove,
                 label = {
                     Text(
-                        text = fromLabel,
+                        text = item.label,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
+                trailingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                },
                 shape = CircleShape,
                 border = null,
                 colors = chipColors,
-            )
-        }
-        item(key = "chip_unread") {
-            FilterChip(
-                selected = filters.isUnread,
-                onClick = onToggleUnread,
-                label = { Text(stringResource(R.string.search_filter_unread)) },
-                shape = CircleShape,
-                border = null,
-                colors = chipColors,
-            )
-        }
-        item(key = "chip_date") {
-            FilterChip(
-                selected = filters.hasDateFilter,
-                onClick = onClickDate,
-                label = { Text(dateLabel) },
-                leadingIcon =
-                    if (filters.hasDateFilter) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Schedule,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                shape = CircleShape,
-                border = null,
-                colors = chipColors,
+                modifier = Modifier.semantics { contentDescription = removeDescription },
             )
         }
     }
@@ -868,135 +939,6 @@ private fun SearchOnServerCard(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun FromFilterDialog(
-    initialSender: String,
-    onDismiss: () -> Unit,
-    onApply: (String) -> Unit,
-    onClear: () -> Unit,
-) {
-    var senderInput by remember(initialSender) { mutableStateOf(initialSender) }
-    StationeryDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.search_from_dialog_title),
-                style = MaterialTheme.typography.headlineSmall,
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
-            ) {
-                OutlinedTextField(
-                    value = senderInput,
-                    onValueChange = { senderInput = it },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.search_from_dialog_hint)) },
-                    shape = StationeryInputShape,
-                    colors = stationeryTextFieldColors(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions =
-                        KeyboardActions(
-                            onDone = { onApply(senderInput) },
-                        ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (initialSender.isNotBlank()) {
-                    TextButton(
-                        onClick = onClear,
-                        shape = CircleShape,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.search_from_dialog_clear),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            StationeryDialogConfirmButton(
-                onClick = { onApply(senderInput) },
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-            ) {
-                Text(stringResource(R.string.search_from_dialog_apply))
-            }
-        },
-        dismissButton = {
-            StationeryDialogDismissButton(
-                onClick = onDismiss,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-            ) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-    )
-}
-
-@Composable
-private fun DateFilterBottomSheet(
-    onDismiss: () -> Unit,
-    onSelectPreset: (SearchDatePreset?) -> Unit,
-) {
-    StationeryModalBottomSheet(
-        onDismiss = onDismiss,
-        animateOnDismissRequest = false,
-    ) { _ ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-        ) {
-            Text(
-                text = stringResource(R.string.search_date_sheet_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(bottom = OpenMailboxSpacing.xs),
-            )
-            val options: List<Pair<Int, SearchDatePreset?>> =
-                listOf(
-                    R.string.search_date_any to null,
-                    R.string.search_date_last_7_days to SearchDatePreset.LAST_7_DAYS,
-                    R.string.search_date_last_30_days to SearchDatePreset.LAST_30_DAYS,
-                    R.string.search_date_last_6_months to SearchDatePreset.LAST_6_MONTHS,
-                    R.string.search_date_older_than_30_days to SearchDatePreset.OLDER_THAN_30_DAYS,
-                )
-            options.forEach { (labelRes, preset) ->
-                Surface(
-                    shape = StationeryInputShape,
-                    color = thingsSheetItemContainerColor(),
-                    border = thingsPaperBorder(),
-                    shadowElevation = thingsPaperShadowElevation(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 52.dp)
-                                .clickable { onSelectPreset(preset) }
-                                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Text(
-                            text = stringResource(labelRes),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
         }
     }
 }
