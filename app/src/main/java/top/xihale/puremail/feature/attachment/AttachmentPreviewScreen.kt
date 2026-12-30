@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -84,6 +85,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -115,7 +117,7 @@ import java.io.Reader
 internal const val MAX_TEXT_PREVIEW_CHARS = 65_536
 private const val IMAGE_MAX_SCALE = 5f
 private const val IMAGE_DOUBLE_TAP_SCALE = 2.5f
-private const val MAX_GALLERY_DOTS = 8
+internal const val MAX_GALLERY_DOTS = 8
 
 internal data class TextPreviewResult(
     val text: String,
@@ -756,85 +758,28 @@ private fun AttachmentGalleryPage(
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth(),
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                if (totalCount in 2..MAX_GALLERY_DOTS) {
-                                    AttachmentGalleryDots(
-                                        currentPage = pageIndex,
-                                        totalCount = totalCount,
+                            AttachmentPreviewBottomActions(
+                                pageIndex = pageIndex,
+                                totalCount = totalCount,
+                                onShare = {
+                                    shareAttachmentFile(
+                                        context,
+                                        path,
+                                        effectiveMimeType,
+                                        item.filename,
                                     )
-                                }
-                                Row(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(
-                                                horizontal = OpenMailboxSpacing.lg,
-                                                vertical = OpenMailboxSpacing.md,
-                                            ),
-                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val ok =
-                                                shareAttachmentFile(
-                                                    context,
-                                                    path,
-                                                    effectiveMimeType,
-                                                    item.filename,
-                                                )
-                                            if (!ok) {
-                                                coroutineScope.launch {
-                                                    snackbarHostState.showSnackbar(
-                                                        resources.getString(R.string.attach_error_share_failed),
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        shape = CircleShape,
-                                        modifier =
-                                            Modifier
-                                                .weight(1f)
-                                                .height(52.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Share,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(modifier = Modifier.size(8.dp))
-                                        Text(stringResource(R.string.attach_share))
-                                    }
-                                    Button(
-                                        onClick = {
-                                            val ok = openAttachmentExternally(context, path, effectiveMimeType)
-                                            if (!ok) {
-                                                coroutineScope.launch {
-                                                    snackbarHostState.showSnackbar(
-                                                        resources.getString(R.string.attach_error_no_app),
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        shape = CircleShape,
-                                        modifier =
-                                            Modifier
-                                                .weight(1f)
-                                                .height(52.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(modifier = Modifier.size(8.dp))
-                                        Text(stringResource(R.string.attach_open_with))
-                                    }
-                                }
-                            }
+                                },
+                                onOpenWith = {
+                                    openAttachmentExternally(context, path, effectiveMimeType)
+                                },
+                                snackbarHostState = snackbarHostState,
+                                dotsSpacing = OpenMailboxSpacing.sm,
+                                actionRowPadding =
+                                    PaddingValues(
+                                        horizontal = OpenMailboxSpacing.lg,
+                                        vertical = OpenMailboxSpacing.md,
+                                    ),
+                            )
                         }
                     }
                 } else {
@@ -1026,86 +971,115 @@ private fun AttachmentGalleryPage(
                             }
                         }
 
-                        if (totalCount in 2..MAX_GALLERY_DOTS) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AttachmentGalleryDots(
-                                    currentPage = pageIndex,
-                                    totalCount = totalCount,
+                        AttachmentPreviewBottomActions(
+                            pageIndex = pageIndex,
+                            totalCount = totalCount,
+                            onShare = {
+                                shareAttachmentFile(
+                                    context,
+                                    path,
+                                    effectiveMimeType,
+                                    item.filename,
                                 )
-                            }
-                        }
-
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        horizontal = if (showInlinePdf) OpenMailboxSpacing.lg else 0.dp,
-                                    ),
-                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val ok =
-                                        shareAttachmentFile(
-                                            context,
-                                            path,
-                                            effectiveMimeType,
-                                            item.filename,
-                                        )
-                                    if (!ok) {
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                resources.getString(R.string.attach_error_share_failed),
-                                            )
-                                        }
-                                    }
-                                },
-                                shape = CircleShape,
-                                modifier =
-                                    Modifier
-                                        .weight(1f)
-                                        .height(52.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text(stringResource(R.string.attach_share))
-                            }
-                            Button(
-                                onClick = {
-                                    val ok = openAttachmentExternally(context, path, effectiveMimeType)
-                                    if (!ok) {
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                resources.getString(R.string.attach_error_no_app),
-                                            )
-                                        }
-                                    }
-                                },
-                                shape = CircleShape,
-                                modifier =
-                                    Modifier
-                                        .weight(1f)
-                                        .height(52.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text(stringResource(R.string.attach_open_with))
-                            }
-                        }
+                            },
+                            onOpenWith = {
+                                openAttachmentExternally(context, path, effectiveMimeType)
+                            },
+                            snackbarHostState = snackbarHostState,
+                            dotsSpacing = if (showInlinePdf) OpenMailboxSpacing.sm else OpenMailboxSpacing.lg,
+                            actionRowPadding =
+                                PaddingValues(
+                                    horizontal = if (showInlinePdf) OpenMailboxSpacing.lg else 0.dp,
+                                ),
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AttachmentPreviewBottomActions(
+    pageIndex: Int,
+    totalCount: Int,
+    onShare: () -> Boolean,
+    onOpenWith: () -> Boolean,
+    snackbarHostState: SnackbarHostState,
+    dotsSpacing: Dp,
+    actionRowPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val resources = LocalResources.current
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(dotsSpacing),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        if (totalCount in 2..MAX_GALLERY_DOTS) {
+            AttachmentGalleryDots(
+                currentPage = pageIndex,
+                totalCount = totalCount,
+            )
+        }
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(actionRowPadding),
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val ok = onShare()
+                    if (!ok) {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(
+                                resources.getString(R.string.attach_error_share_failed),
+                            )
+                        }
+                    }
+                },
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .height(52.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Share,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(stringResource(R.string.attach_share))
+            }
+            Button(
+                onClick = {
+                    val ok = onOpenWith()
+                    if (!ok) {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(
+                                resources.getString(R.string.attach_error_no_app),
+                            )
+                        }
+                    }
+                },
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .height(52.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(stringResource(R.string.attach_open_with))
             }
         }
     }
