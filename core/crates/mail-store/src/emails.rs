@@ -325,10 +325,10 @@ impl Store {
                 )
                 .storage()?;
             let mut link_mailbox = transaction
-                .prepare_cached(
+                .prepare_cached(&format!(
                     "INSERT INTO email_mailbox (
                        mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned,
-                       effective_ts, unified, is_muted, is_snoozed, pinned_at, mailbox_role
+                       effective_ts, unified, is_muted, is_snoozed, pinned_at, mailbox_role, sender_sort_key
                      )
                      SELECT
                        ?1, e.id, ?3, ?4, ?5, ?6, ?7, ?8,
@@ -337,7 +337,8 @@ impl Store {
                        t.is_muted,
                        CASE WHEN r.email_id IS NOT NULL AND r.surfaced_at IS NULL THEN 1 ELSE 0 END,
                        ?10,
-                       ?11
+                       ?11,
+                       {sender_sort_expr}
                      FROM email e
                      JOIN thread t ON t.id = e.thread_id
                      LEFT JOIN reminder r ON r.email_id = e.id
@@ -384,8 +385,10 @@ impl Store {
                          THEN COALESCE(email_mailbox.pinned_at, excluded.pinned_at)
                          ELSE email_mailbox.pinned_at
                        END,
-                       mailbox_role = excluded.mailbox_role",
-                )
+                       mailbox_role = excluded.mailbox_role,
+                       sender_sort_key = excluded.sender_sort_key",
+                    sender_sort_expr = crate::threads::SENDER_SORT_EXPR,
+                ))
                 .storage()?;
             let mut ignore_duplicate = transaction
                 .prepare_cached(
@@ -1975,6 +1978,7 @@ fn move_emails_tx(
         is_muted: i64,
         is_snoozed: i64,
         pinned_at: Option<i64>,
+        sender_sort_key: String,
     }
     let mut sources: Vec<MovedEmail> = Vec::new();
     for chunk in email_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
@@ -1983,7 +1987,7 @@ fn move_emails_tx(
             .prepare(&format!(
                 "DELETE FROM email_mailbox WHERE mailbox_id = ? AND email_id IN ({id_list})
                  RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned,
-                   effective_ts, is_muted, is_snoozed, pinned_at"
+                   effective_ts, is_muted, is_snoozed, pinned_at, sender_sort_key"
             ))
             .storage()?;
         let rows = statement
@@ -2008,6 +2012,7 @@ fn move_emails_tx(
                         is_muted: row.get(8)?,
                         is_snoozed: row.get(9)?,
                         pinned_at: row.get(10)?,
+                        sender_sort_key: row.get(11)?,
                     })
                 },
             )
@@ -2034,9 +2039,9 @@ fn move_emails_tx(
                 .prepare_cached(
                     "INSERT INTO email_mailbox (
                        mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned,
-                       effective_ts, unified, is_muted, is_snoozed, pinned_at, mailbox_role
+                       effective_ts, unified, is_muted, is_snoozed, pinned_at, mailbox_role, sender_sort_key
                      )
-                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                      ON CONFLICT DO NOTHING",
                 )
                 .storage()?;
@@ -2055,6 +2060,7 @@ fn move_emails_tx(
                     moved_email.is_snoozed,
                     moved_email.pinned_at,
                     target_role.as_deref(),
+                    moved_email.sender_sort_key,
                 ])
                 .storage()?;
             }

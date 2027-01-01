@@ -1842,8 +1842,26 @@ impl Engine {
     }
 
     pub async fn save_source(&self, email_id: i64, directory: PathBuf) -> Result<String> {
+        enum SourceLookup {
+            Cached(String),
+            FetchForAccount(String),
+        }
         let store = self.store.clone();
-        let account_id = run_blocking(move || store.account_of_email(email_id)).await?;
+        let dir_for_lookup = directory.clone();
+        let lookup = run_blocking(move || {
+            let subdir = format!("{email_id}-source");
+            if let Some(cached) = find_cached_contained_file(&dir_for_lookup, &subdir) {
+                return Ok(SourceLookup::Cached(cached));
+            }
+            Ok(SourceLookup::FetchForAccount(
+                store.account_of_email(email_id)?,
+            ))
+        })
+        .await?;
+        let account_id = match lookup {
+            SourceLookup::Cached(cached) => return Ok(cached),
+            SourceLookup::FetchForAccount(account_id) => account_id,
+        };
         self.request(&account_id, |reply| Command::SaveSource {
             email_id,
             directory,
@@ -1988,6 +2006,10 @@ impl Engine {
 
     pub fn pending_reminders(&self) -> Result<Vec<i64>> {
         self.store.pending_reminders()
+    }
+
+    pub fn pending_reminder_count(&self) -> Result<u32> {
+        self.store.pending_reminder_count()
     }
 
     pub fn list_templates(

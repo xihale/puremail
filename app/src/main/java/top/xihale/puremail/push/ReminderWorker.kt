@@ -6,6 +6,8 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.NetworkType
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.util.runSuspendCatching
 import top.xihale.puremail.widget.PureMailWidgetUpdater
@@ -24,6 +26,9 @@ class ReminderWorker(
         val app = applicationContext as? PureMailApp ?: return Result.failure()
         val container = app.container
         return runSuspendCatching {
+            withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
+                container.settingsRepository.isLoaded.first { it }
+            }
             if (!container.mailRepository.isBooted.value) {
                 container.mailRepository.boot(prefetchUi = false)
             }
@@ -42,6 +47,7 @@ class ReminderWorker(
 
     companion object {
         private const val TAG = "ReminderWorker"
+        private const val SETTINGS_LOAD_TIMEOUT_MS = 5_000L
         internal const val PAST_DUE_REARM_FLOOR_MS = 15L * 60_000L
         const val IMMEDIATE_WORK_NAME = "puremail_reminder_immediate"
         const val DELAYED_WORK_NAME = "puremail_reminder_delayed"

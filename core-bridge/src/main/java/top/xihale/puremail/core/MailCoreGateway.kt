@@ -377,6 +377,8 @@ interface MailCoreGateway {
 
     suspend fun pendingReminders(): List<String>
 
+    suspend fun pendingReminderCount(): Int = pendingReminders().size
+
     suspend fun setThreadKeywords(
         mailboxId: String,
         threadId: String,

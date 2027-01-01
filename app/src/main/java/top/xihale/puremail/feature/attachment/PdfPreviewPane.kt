@@ -70,6 +70,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -137,6 +138,8 @@ internal fun computePdfRenderTargetWidth(
     val minWidth = MIN_PDF_RETRY_WIDTH_PX.coerceAtMost(safeBase)
     return (safeBase * scaleFactor).roundToInt().coerceIn(minWidth, safeBase)
 }
+
+internal fun shouldOpenPdfSession(isActivePage: Boolean): Boolean = isActivePage
 
 internal fun isPdfAttachment(
     filename: String,
@@ -317,17 +320,33 @@ internal fun PdfPreviewPane(
     var isOpening by remember(filePath) { mutableStateOf(true) }
     val pageAspects = remember(filePath) { mutableStateMapOf<Int, Float>() }
 
-    LaunchedEffect(filePath, maxCacheBytes) {
+    LaunchedEffect(filePath, maxCacheBytes, isActivePage) {
+        if (!shouldOpenPdfSession(isActivePage)) {
+            session?.requestClose()
+            session = null
+            isOpening = true
+            return@LaunchedEffect
+        }
         isOpening = true
         val opened =
             withContext(Dispatchers.IO) {
-                runCatching { PdfDocumentSession.open(File(filePath), maxCacheBytes = maxCacheBytes) }
+                runCatching { PdfDocumentSession.open(File(filePath), maxCacheBytes = maxCacheBytes) }.also { result ->
+                    if (!isActive) {
+                        result.getOrNull()?.requestClose()
+                    }
+                }
             }
         opened
             .onSuccess { doc ->
+                if (!isActivePage) {
+                    doc.requestClose()
+                    return@onSuccess
+                }
+                session?.requestClose()
                 session = doc
                 isOpening = false
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 isOpening = false
                 val failure =
                     if (err is SecurityException) {
@@ -346,7 +365,7 @@ internal fun PdfPreviewPane(
         }
     }
 
-    if (isOpening) {
+    if (!isActivePage || isOpening) {
         Box(
             modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
