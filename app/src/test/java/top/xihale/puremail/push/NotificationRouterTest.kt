@@ -1,5 +1,8 @@
 package top.xihale.puremail.push
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +28,7 @@ import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
 import java.util.Calendar
@@ -566,6 +570,65 @@ class NotificationRouterTest {
             val afterReenable = router.processDueReminders()
             assertTrue(afterReenable.isEmpty())
             assertTrue(postedReminders.isEmpty())
+        }
+
+    @Test
+    fun processDueReminders_failsClosedWithAppLockEnabledWhenSettingsNotLoaded() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val inboxId = gateway.listMailboxes(null).first().id
+            val emailId =
+                gateway
+                    .listThreads(
+                        scope = ThreadScope.Mailbox(inboxId),
+                        filter = ThreadFilter(),
+                        category = null,
+                        limit = 10,
+                    ).threads[0]
+                    .latest
+                    .id
+            gateway.setReminder(emailId, (System.currentTimeMillis() - 10_000L).toDouble())
+
+            val unloadedSettingsRepo =
+                object : SettingsRepository {
+                    private val _settings =
+                        MutableStateFlow(UserSettings(notificationsEnabled = true, appLockEnabled = false))
+                    override val settings: StateFlow<UserSettings> = _settings.asStateFlow()
+                    private val _isLoaded = MutableStateFlow(false)
+                    override val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
+
+                    override suspend fun update(transform: (UserSettings) -> UserSettings) {
+                        _settings.value = transform(_settings.value)
+                    }
+                }
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = unloadedSettingsRepo,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+
+            val receivedSettings = mutableListOf<UserSettings>()
+            val router =
+                NotificationRouter(
+                    mailRepository = repo,
+                    settingsRepository = unloadedSettingsRepo,
+                    hasNotificationPermission = { true },
+                    postRoutedMessage = { _, _, _, _ -> false },
+                    postCoalescedStream = { _, _, _, _, _, _ -> },
+                    scheduleDigest = {},
+                    postReminder = { _, _, settings ->
+                        receivedSettings += settings
+                        true
+                    },
+                )
+
+            val due = router.processDueReminders()
+            assertEquals(1, due.size)
+            assertEquals(1, receivedSettings.size)
+            assertTrue(receivedSettings.single().appLockEnabled)
         }
 
     @Test
