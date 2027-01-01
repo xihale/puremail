@@ -537,16 +537,11 @@ fn scope_requires_mailbox_join(scope: ThreadScope) -> bool {
 }
 
 /// Unthreaded scope predicates reference `m.role` for these scopes, so the mailbox
-/// cross join is required for them even though the threaded `mailbox_role`
-/// denormalization removed the join for Sent/Drafts.
+/// cross join is required for them.
 fn unthreaded_scope_requires_mailbox_join(scope: ThreadScope) -> bool {
     matches!(
         scope,
-        ThreadScope::UnifiedStarred
-            | ThreadScope::UnifiedSent
-            | ThreadScope::UnifiedDrafts
-            | ThreadScope::UnifiedAllMail
-            | ThreadScope::Muted
+        ThreadScope::UnifiedStarred | ThreadScope::UnifiedAllMail | ThreadScope::Muted
     )
 }
 
@@ -1029,11 +1024,11 @@ fn unthreaded_scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
             0,
         ),
         ThreadScope::UnifiedSent => (
-            "m.role = 'sent' AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND m2.role = 'sent' ORDER BY em2.mailbox_id DESC LIMIT 1)",
+            "em.mailbox_role = 'sent' AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 WHERE em2.email_id = em.email_id AND em2.mailbox_role = 'sent' ORDER BY em2.mailbox_id DESC LIMIT 1)",
             0,
         ),
         ThreadScope::UnifiedDrafts => (
-            "m.role = 'drafts' AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 JOIN mailbox m2 ON m2.id = em2.mailbox_id WHERE em2.email_id = em.email_id AND m2.role = 'drafts' ORDER BY em2.mailbox_id DESC LIMIT 1)",
+            "em.mailbox_role = 'drafts' AND em.mailbox_id = (SELECT em2.mailbox_id FROM email_mailbox em2 WHERE em2.email_id = em.email_id AND em2.mailbox_role = 'drafts' ORDER BY em2.mailbox_id DESC LIMIT 1)",
             0,
         ),
         ThreadScope::UnifiedAllMail => (

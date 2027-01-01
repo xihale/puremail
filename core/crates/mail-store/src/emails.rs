@@ -328,7 +328,7 @@ impl Store {
                 .prepare_cached(&format!(
                     "INSERT INTO email_mailbox (
                        mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned,
-                       effective_ts, unified, is_muted, is_snoozed, pinned_at, sender_sort_key
+                       effective_ts, unified, is_muted, is_snoozed, pinned_at, mailbox_role, sender_sort_key
                      )
                      SELECT
                        ?1, e.id, ?3, ?4, ?5, ?6, ?7, ?8,
@@ -337,6 +337,7 @@ impl Store {
                        t.is_muted,
                        CASE WHEN r.email_id IS NOT NULL AND r.surfaced_at IS NULL THEN 1 ELSE 0 END,
                        ?10,
+                       ?11,
                        {sender_sort_expr}
                      FROM email e
                      JOIN thread t ON t.id = e.thread_id
@@ -384,6 +385,7 @@ impl Store {
                          THEN COALESCE(email_mailbox.pinned_at, excluded.pinned_at)
                          ELSE email_mailbox.pinned_at
                        END,
+                       mailbox_role = excluded.mailbox_role,
                        sender_sort_key = excluded.sender_sort_key",
                     sender_sort_expr = crate::threads::SENDER_SORT_EXPR,
                 ))
@@ -483,6 +485,7 @@ impl Store {
                         flags.pinned,
                         unified,
                         pinned_at,
+                        mailbox_role.as_deref(),
                     ])
                     .storage()?;
                 if kept_older_duplicate {
@@ -2024,20 +2027,21 @@ fn move_emails_tx(
     let moved_ids: Vec<i64> = sources.iter().map(|m| m.location.email_id).collect();
     match to_mailbox_id {
         Some(target) => {
-            let target_unified: i64 = transaction
-                .prepare_cached("SELECT COALESCE(role = 'inbox', 0) FROM mailbox WHERE id = ?1")
+            let target_role: Option<String> = transaction
+                .prepare_cached("SELECT role FROM mailbox WHERE id = ?1")
                 .storage()?
                 .query_row([target], |row| row.get(0))
                 .optional()
                 .storage()?
-                .unwrap_or(0);
+                .flatten();
+            let target_unified = i64::from(target_role.as_deref() == Some("inbox"));
             let mut link = transaction
                 .prepare_cached(
                     "INSERT INTO email_mailbox (
                        mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned,
-                       effective_ts, unified, is_muted, is_snoozed, pinned_at, sender_sort_key
+                       effective_ts, unified, is_muted, is_snoozed, pinned_at, mailbox_role, sender_sort_key
                      )
-                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                      ON CONFLICT DO NOTHING",
                 )
                 .storage()?;
@@ -2055,6 +2059,7 @@ fn move_emails_tx(
                     moved_email.is_muted,
                     moved_email.is_snoozed,
                     moved_email.pinned_at,
+                    target_role.as_deref(),
                     moved_email.sender_sort_key,
                 ])
                 .storage()?;

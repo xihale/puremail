@@ -1836,6 +1836,208 @@ fn migration_0059_backfills_email_mailbox_denormalized_columns_and_creates_index
 }
 
 #[test]
+fn migration_0061_backfills_email_mailbox_role_and_syncs_role_updates() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig61-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..59]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES
+                     (1, 'a', 'INBOX', 'INBOX', 'inbox'),
+                     (2, 'a', 'Sent', 'Sent', 'sent'),
+                     (3, 'a', 'Drafts', 'Drafts', 'drafts'),
+                     (4, 'a', 'Custom', 'Custom', NULL);
+                   INSERT INTO thread (id, account_id, root) VALUES
+                     (1, 'a', 't1'),
+                     (2, 'a', 't2'),
+                     (3, 'a', 't3'),
+                     (4, 'a', 't4');
+                   INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at)
+                     VALUES
+                       (10, 'a', 1, 'Inbox msg', '[]', '[]', '[]', '[]', 1000),
+                       (20, 'a', 2, 'Sent msg', '[]', '[]', '[]', '[]', 2000),
+                       (30, 'a', 3, 'Draft msg', '[]', '[]', '[]', '[]', 3000),
+                       (40, 'a', 4, 'Custom msg', '[]', '[]', '[]', '[]', 4000);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid, effective_ts, unified) VALUES
+                     (1, 10, 1, 1000, 1),
+                     (2, 20, 2, 2000, 0),
+                     (3, 30, 3, 3000, 0),
+                     (4, 40, 4, 4000, 0);"#,
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    {
+        let conn = store.read();
+        let roles: Vec<(i64, Option<String>)> = conn
+            .prepare("SELECT mailbox_id, mailbox_role FROM email_mailbox ORDER BY mailbox_id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            roles,
+            vec![
+                (1, Some("inbox".to_owned())),
+                (2, Some("sent".to_owned())),
+                (3, Some("drafts".to_owned())),
+                (4, None),
+            ]
+        );
+
+        for expected_index in [
+            "email_mailbox_sent_by_date_idx",
+            "email_mailbox_sent_by_email_idx",
+            "email_mailbox_drafts_by_date_idx",
+            "email_mailbox_drafts_by_email_idx",
+        ] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                    [expected_index],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(exists, "missing expected index {expected_index}");
+        }
+
+        let trigger_exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'mailbox_after_update_role_email_mailbox')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(trigger_exists, "missing expected role update trigger");
+    }
+
+    let sent = store
+        .list_threads_with_grouping(
+            mail_model::ThreadScope::UnifiedSent,
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            10,
+            false,
+        )
+        .unwrap();
+    assert_eq!(sent.threads.len(), 1);
+    assert_eq!(sent.threads[0].latest.subject.as_deref(), Some("Sent msg"));
+
+    let drafts = store
+        .list_threads_with_grouping(
+            mail_model::ThreadScope::UnifiedDrafts,
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            10,
+            false,
+        )
+        .unwrap();
+    assert_eq!(drafts.threads.len(), 1);
+    assert_eq!(
+        drafts.threads[0].latest.subject.as_deref(),
+        Some("Draft msg")
+    );
+
+    // Updating Custom mailbox role to 'sent' via trigger makes it appear in unthreaded UnifiedSent.
+    store
+        .write_tx(|tx| {
+            tx.transaction
+                .execute("UPDATE mailbox SET role = 'sent' WHERE id = 4", [])
+                .storage()?;
+            Ok(())
+        })
+        .unwrap();
+    let sent_after = store
+        .list_threads_with_grouping(
+            mail_model::ThreadScope::UnifiedSent,
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            10,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        sent_after
+            .threads
+            .iter()
+            .map(|t| t.latest.subject.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["Custom msg", "Sent msg"]
+    );
+
+    // Reclassifying Custom mailbox role to 'drafts' moves it to unthreaded UnifiedDrafts.
+    store
+        .write_tx(|tx| {
+            tx.transaction
+                .execute("UPDATE mailbox SET role = 'drafts' WHERE id = 4", [])
+                .storage()?;
+            Ok(())
+        })
+        .unwrap();
+    let drafts_after = store
+        .list_threads_with_grouping(
+            mail_model::ThreadScope::UnifiedDrafts,
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            10,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        drafts_after
+            .threads
+            .iter()
+            .map(|t| t.latest.subject.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["Custom msg", "Draft msg"]
+    );
+
+    // Clearing Custom mailbox role removes it from both Sent and Drafts.
+    store
+        .write_tx(|tx| {
+            tx.transaction
+                .execute("UPDATE mailbox SET role = NULL WHERE id = 4", [])
+                .storage()?;
+            Ok(())
+        })
+        .unwrap();
+    let drafts_final = store
+        .list_threads_with_grouping(
+            mail_model::ThreadScope::UnifiedDrafts,
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            10,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        drafts_final
+            .threads
+            .iter()
+            .map(|t| t.latest.subject.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["Draft msg"]
+    );
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
 fn migration_0060_backfills_sender_sort_key_and_creates_sort_order_indexes() {
     let directory = std::env::temp_dir().join(format!(
         "mail-store-mig60-{}-{}",
