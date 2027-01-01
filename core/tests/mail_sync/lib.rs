@@ -5237,3 +5237,146 @@ fn verify_test_connection_runs_imap_and_smtp_concurrently() {
         );
     });
 }
+
+#[test]
+fn save_source_returns_cached_file_without_invoking_worker() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let (_, ids) = fixture.deliver(inbox, 1);
+    let email_id = ids[0];
+
+    let export_dir = std::env::temp_dir().join(format!(
+        "mail-sync-save-source-hit-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let source_subdir = export_dir.join(format!("{email_id}-source"));
+    std::fs::create_dir_all(&source_subdir).unwrap();
+    let cached_file = source_subdir.join("Welcome.txt");
+    let raw_source = b"From: bob@example.org\r\nSubject: Welcome\r\n\r\nHello cached source\r\n";
+    std::fs::write(&cached_file, raw_source).unwrap();
+    let expected_path = std::fs::canonicalize(&cached_file)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    // Fixture::new inserts the account after Engine::open, so no worker exists for "alice".
+    // A cache hit must return immediately without touching the account worker or IMAP.
+    let started = std::time::Instant::now();
+    let actual_path = fixture
+        ._runtime
+        .block_on(fixture.engine.save_source(email_id, export_dir.clone()))
+        .unwrap();
+    let elapsed = started.elapsed();
+
+    assert_eq!(actual_path, expected_path);
+    assert_eq!(std::fs::read(&actual_path).unwrap(), raw_source);
+    assert!(
+        elapsed < Duration::from_millis(100),
+        "cached Engine::save_source took unexpectedly long: {elapsed:?}"
+    );
+
+    std::fs::remove_dir_all(&export_dir).ok();
+}
+
+#[test]
+fn save_source_ignores_empty_and_symlinked_cache_files_and_falls_through_to_fetch() {
+    let directory = std::env::temp_dir().join(format!(
+        "mail-sync-save-source-miss-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let email_id = {
+        let store = Store::open(&directory.join("mail.db")).unwrap();
+        store.insert_account(&account("alice")).unwrap();
+        store
+            .replace_mailboxes(
+                "alice",
+                &[RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                }],
+            )
+            .unwrap();
+        let inbox = store
+            .mailbox_by_role("alice", MailboxRole::Inbox)
+            .unwrap()
+            .unwrap()
+            .id;
+        store
+            .insert_messages(
+                "alice",
+                inbox,
+                &[FetchedMessage {
+                    uid: 42,
+                    flags: Flags::default(),
+                    internal_date: Some(1),
+                    size: 128,
+                    headers: ParsedHeaders {
+                        message_id: Some("42@example.org".into()),
+                        from: vec![Address {
+                            name: None,
+                            email: "bob@example.org".into(),
+                        }],
+                        ..ParsedHeaders::default()
+                    },
+                }],
+            )
+            .unwrap();
+        let thread_id = store
+            .list_threads(
+                ThreadScope::Mailbox(inbox),
+                &ThreadFilter::default(),
+                None,
+                None,
+                10,
+            )
+            .unwrap()
+            .threads[0]
+            .thread_id;
+        store.thread_email_ids(inbox, thread_id).unwrap()[0]
+    };
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let engine = Engine::open(&directory, runtime.handle().clone()).unwrap();
+
+    // 1. Zero-byte cached file must be ignored and fall through to the worker fetch path
+    //    (which fails with Error::Auth because the account is locked).
+    let empty_dir = directory.join("empty-cache");
+    let empty_subdir = empty_dir.join(format!("{email_id}-source"));
+    std::fs::create_dir_all(&empty_subdir).unwrap();
+    std::fs::write(empty_subdir.join("empty.txt"), b"").unwrap();
+    let empty_err = runtime
+        .block_on(engine.save_source(email_id, empty_dir))
+        .unwrap_err();
+    assert!(
+        matches!(empty_err, Error::Auth),
+        "expected empty cache file to fall through to worker fetch (Error::Auth), got {empty_err:?}"
+    );
+
+    // 2. Symlinked cached file must be ignored and fall through to the worker fetch path.
+    #[cfg(unix)]
+    {
+        let outside_file = directory.join("outside-source.txt");
+        std::fs::write(
+            &outside_file,
+            b"From: outside@example.org\r\n\r\nSecret\r\n",
+        )
+        .unwrap();
+        let symlink_dir = directory.join("symlink-cache");
+        let symlink_subdir = symlink_dir.join(format!("{email_id}-source"));
+        std::fs::create_dir_all(&symlink_subdir).unwrap();
+        std::os::unix::fs::symlink(&outside_file, symlink_subdir.join("link.txt")).unwrap();
+        let symlink_err = runtime
+            .block_on(engine.save_source(email_id, symlink_dir))
+            .unwrap_err();
+        assert!(
+            matches!(symlink_err, Error::Auth),
+            "expected symlinked cache file to fall through to worker fetch (Error::Auth), got {symlink_err:?}"
+        );
+    }
+
+    std::fs::remove_dir_all(&directory).ok();
+}
