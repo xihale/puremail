@@ -598,6 +598,8 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun pendingReminders(): List<String> = withIo { core.pendingReminders() }
 
+    override suspend fun pendingReminderCount(): Int = withIo { core.pendingReminderCount().toInt() }
+
     override suspend fun setThreadKeywords(
         mailboxId: String,
         threadId: String,

@@ -789,6 +789,8 @@ external fun uniffi_mail_ffi_checksum_method_mailcore_open_mailbox(
 ): Int
 external fun uniffi_mail_ffi_checksum_method_mailcore_pending_notifications(
 ): Int
+external fun uniffi_mail_ffi_checksum_method_mailcore_pending_reminder_count(
+): Int
 external fun uniffi_mail_ffi_checksum_method_mailcore_pending_reminders(
 ): Int
 external fun uniffi_mail_ffi_checksum_method_mailcore_persist_notification_routing_batch(
@@ -1073,6 +1075,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_on_foreground(`ptr`: Long,uniffi
 external fun uniffi_mail_ffi_fn_method_mailcore_open_mailbox(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_pending_notifications(`ptr`: Long,`accountId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_pending_reminder_count(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_pending_reminders(`ptr`: Long,
 ): Long
@@ -1509,6 +1513,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_pending_notifications() != 13993) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_pending_reminder_count() != 9422) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_pending_reminders() != 50512) {
@@ -2681,6 +2688,8 @@ public interface MailCoreInterface {
     suspend fun `openMailbox`(`mailboxId`: kotlin.String)
     
     suspend fun `pendingNotifications`(`accountId`: kotlin.String?): List<NewMessage>
+    
+    suspend fun `pendingReminderCount`(): kotlin.UInt
     
     suspend fun `pendingReminders`(): List<kotlin.String>
     
@@ -4146,6 +4155,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeNewMessage.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `pendingReminderCount`() : kotlin.UInt {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_pending_reminder_count(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_u32(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_u32(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_u32(future) },
+        // lift function
+        { FfiConverterUInt.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )

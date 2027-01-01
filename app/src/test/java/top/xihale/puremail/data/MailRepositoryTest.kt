@@ -1984,4 +1984,224 @@ class MailRepositoryTest {
             assertNull(undo.activeEntry.value?.actionLabel)
             assertFalse(undo.undo())
         }
+
+    @Test
+    fun `processMailboxRefresh and refreshMailboxesAndSnoozedCount overlap FFI calls and do not wait for nextReminderAt`() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
+            var delaysEnabled = false
+            val reminderAlarmGate = CompletableDeferred<Long?>()
+            val reminderAlarmNotifications = AtomicInteger(0)
+
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override val events: SharedFlow<CoreEvent> = eventsFlow.asSharedFlow()
+
+                    override suspend fun listMailboxes(accountId: String?): List<Mailbox> {
+                        if (delaysEnabled) delay(100)
+                        return delegate.listMailboxes(accountId)
+                    }
+
+                    override suspend fun starredThreadCount(): Int {
+                        if (delaysEnabled) delay(100)
+                        return delegate.starredThreadCount()
+                    }
+
+                    override suspend fun pendingReminderCount(): Int {
+                        if (delaysEnabled) delay(100)
+                        return delegate.pendingReminderCount()
+                    }
+
+                    override suspend fun mutedThreadCount(): Int {
+                        if (delaysEnabled) delay(100)
+                        return delegate.mutedThreadCount()
+                    }
+
+                    override suspend fun nextReminderAt(): Long? = if (delaysEnabled) reminderAlarmGate.await() else delegate.nextReminderAt()
+                }
+
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                    onReminderChanged = {
+                        reminderAlarmNotifications.incrementAndGet()
+                    },
+                )
+
+            repo.boot(prefetchUi = false)
+            runCurrent()
+            reminderAlarmNotifications.set(0)
+            delaysEnabled = true
+
+            // 1. processMailboxRefresh should overlap all 4 FFI queries (100ms, not 400ms)
+            //    and emit mailboxChanges without waiting for nextReminderAt().
+            val refreshStart = currentTime
+            var emittedIds: Set<String>? = null
+            var refreshElapsed = -1L
+            val collector =
+                backgroundScope.launch {
+                    repo.mailboxChanges.collect { ids ->
+                        if (emittedIds == null) {
+                            emittedIds = ids
+                            refreshElapsed = currentTime - refreshStart
+                        }
+                    }
+                }
+            runCurrent()
+
+            assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("1"))))
+            advanceTimeBy(100)
+            runCurrent()
+            collector.cancel()
+
+            assertEquals(setOf("1"), emittedIds)
+            assertEquals(
+                "Expected parallel refresh (~100ms) instead of sequential waterfall (400ms), got ${refreshElapsed}ms",
+                100L,
+                refreshElapsed,
+            )
+            assertEquals(0, reminderAlarmNotifications.get())
+
+            // Releasing nextReminderAt completes the decoupled alarm notification asynchronously.
+            reminderAlarmGate.complete(42_000L)
+            runCurrent()
+            assertEquals(1, reminderAlarmNotifications.get())
+
+            // 2. refreshMailboxesAndSnoozedCount (invoked by unmuteThread) should overlap all 4 FFI queries.
+            val secondaryStart = currentTime
+            repo.unmuteThread("201")
+            val secondaryElapsed = currentTime - secondaryStart
+            assertEquals(
+                "Expected parallel refreshMailboxesAndSnoozedCount (~100ms) instead of 400ms, got ${secondaryElapsed}ms",
+                100L,
+                secondaryElapsed,
+            )
+        }
+
+    @Test
+    fun `boot, processMailboxRefresh, refreshSnoozedCount, and refreshMailboxesAndSnoozedCount use pendingReminderCount`() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            delegate.setReminder("101", remindAt = 9_999_999.0)
+            val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
+            val pendingReminderCountCalls = AtomicInteger(0)
+            val pendingRemindersCalls = AtomicInteger(0)
+
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override val events: SharedFlow<CoreEvent> = eventsFlow.asSharedFlow()
+
+                    override suspend fun pendingReminderCount(): Int {
+                        pendingReminderCountCalls.incrementAndGet()
+                        return delegate.pendingReminderCount()
+                    }
+
+                    override suspend fun pendingReminders(): List<String> {
+                        pendingRemindersCalls.incrementAndGet()
+                        return delegate.pendingReminders()
+                    }
+                }
+
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+
+            // boot()
+            repo.boot(prefetchUi = false)
+            runCurrent()
+            assertEquals(1, pendingReminderCountCalls.get())
+            assertEquals(0, pendingRemindersCalls.get())
+            assertEquals(1, repo.snoozedCount.value)
+
+            // processMailboxRefresh()
+            assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("1"))))
+            runCurrent()
+            assertEquals(2, pendingReminderCountCalls.get())
+            assertEquals(0, pendingRemindersCalls.get())
+            assertEquals(1, repo.snoozedCount.value)
+
+            // refreshSnoozedCount() via CoreEvent.AccountsChanged
+            assertTrue(eventsFlow.tryEmit(CoreEvent.AccountsChanged))
+            runCurrent()
+            assertEquals(3, pendingReminderCountCalls.get())
+            assertEquals(0, pendingRemindersCalls.get())
+            assertEquals(1, repo.snoozedCount.value)
+
+            // refreshMailboxesAndSnoozedCount() via unmuteThread()
+            repo.unmuteThread("201")
+            assertEquals(4, pendingReminderCountCalls.get())
+            assertEquals(0, pendingRemindersCalls.get())
+            assertEquals(1, repo.snoozedCount.value)
+
+            // Existing pendingReminders() API remains intact.
+            assertEquals(listOf("101"), repo.pendingReminders())
+            assertEquals(1, pendingRemindersCalls.get())
+        }
+
+    @Test
+    fun `processMailboxRefresh keeps previous counts when individual count queries fail`() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            delegate.setReminder("101", remindAt = 9_999_999.0)
+            val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
+            var failCounts = false
+
+            val gateway =
+                object : MailCoreGateway by delegate {
+                    override val events: SharedFlow<CoreEvent> = eventsFlow.asSharedFlow()
+
+                    override suspend fun starredThreadCount(): Int {
+                        if (failCounts) throw IllegalStateException("starred query failed")
+                        return delegate.starredThreadCount()
+                    }
+
+                    override suspend fun pendingReminderCount(): Int {
+                        if (failCounts) throw IllegalStateException("reminder count failed")
+                        return delegate.pendingReminderCount()
+                    }
+
+                    override suspend fun mutedThreadCount(): Int {
+                        if (failCounts) throw IllegalStateException("muted query failed")
+                        return delegate.mutedThreadCount()
+                    }
+                }
+
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot(prefetchUi = false)
+            runCurrent()
+
+            val initialStarred = repo.starredCount.value
+            val initialSnoozed = repo.snoozedCount.value
+            val initialMuted = repo.mutedCount.value
+            assertEquals(1, initialSnoozed)
+
+            failCounts = true
+            repo.mailboxChanges.test {
+                assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("1"))))
+                assertEquals(setOf("1"), awaitItem())
+                assertEquals(initialStarred, repo.starredCount.value)
+                assertEquals(initialSnoozed, repo.snoozedCount.value)
+                assertEquals(initialMuted, repo.mutedCount.value)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
 }

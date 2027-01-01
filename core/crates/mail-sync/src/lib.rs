@@ -2008,6 +2008,10 @@ impl Engine {
         self.store.pending_reminders()
     }
 
+    pub fn pending_reminder_count(&self) -> Result<u32> {
+        self.store.pending_reminder_count()
+    }
+
     pub fn list_templates(
         &self,
         account_id: Option<&str>,
