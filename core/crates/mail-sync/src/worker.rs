@@ -1902,11 +1902,9 @@ fn header_is_multipart_encrypted(headers: &[u8]) -> bool {
 
 fn is_selective_body_eligible(parts: &[BodyPart]) -> bool {
     !parts.is_empty()
-        && !parts.iter().any(|part| {
-            is_tnef_mime_type(&part.mime_type)
-                || part.filename.as_deref().is_some_and(is_tnef_filename)
-                || is_encrypted_mime_type(&part.mime_type)
-        })
+        && !parts
+            .iter()
+            .any(|part| is_tnef_body_part(part) || is_encrypted_mime_type(&part.mime_type))
 }
 
 fn is_calendar_body_part(part: &BodyPart) -> bool {
@@ -2496,6 +2494,14 @@ fn is_tnef_filename(filename: &str) -> bool {
     lower == "winmail.dat" || lower.ends_with(".tnef")
 }
 
+fn is_tnef_body_part(part: &BodyPart) -> bool {
+    is_tnef_mime_type(&part.mime_type)
+        || part
+            .filename
+            .as_deref()
+            .is_some_and(|raw_name| is_tnef_filename(&mail_mime::decode_filename(raw_name)))
+}
+
 fn looks_encoded_header_value(value: &str) -> bool {
     value.contains("=?") || value.contains("''")
 }
@@ -2510,43 +2516,64 @@ fn normalized_part_mime_type(part: &BodyPart, filename: Option<&str>) -> String 
     declared
 }
 
+enum AttachmentResolution<'a> {
+    Resolved(&'a BodyPart, String),
+    RawFallback,
+    Stale,
+}
+
 fn resolve_attachment_part<'a>(
     parts: &'a [BodyPart],
     index: u32,
     cached: Option<&Attachment>,
-) -> Option<(&'a BodyPart, String)> {
-    if parts.iter().any(|part| {
-        is_tnef_mime_type(&part.mime_type) || part.filename.as_deref().is_some_and(is_tnef_filename)
-    }) {
-        return None;
+) -> AttachmentResolution<'a> {
+    if parts.iter().any(is_tnef_body_part) {
+        return AttachmentResolution::RawFallback;
     }
-    let part = parts
+    let Some(part) = parts
         .iter()
         .filter(|part| part.is_attachment)
-        .nth(index as usize)?;
+        .nth(index as usize)
+    else {
+        return AttachmentResolution::Stale;
+    };
 
     if let Some(cached) = cached {
         let part_mime = normalized_part_mime_type(part, Some(&cached.filename));
         if !part_mime.eq_ignore_ascii_case(&cached.mime_type) {
-            return None;
+            return AttachmentResolution::Stale;
         }
-        if let Some(raw_name) = part.filename.as_deref()
-            && !looks_encoded_header_value(raw_name)
-            && raw_name != cached.filename
-        {
-            return None;
+        if let Some(raw_name) = part.filename.as_deref() {
+            let decoded = mail_mime::decode_filename(raw_name);
+            let encoded_undecodable = looks_encoded_header_value(raw_name)
+                && (decoded.is_empty() || looks_encoded_header_value(&decoded));
+            if !encoded_undecodable && !decoded.is_empty() && decoded != cached.filename {
+                return AttachmentResolution::Stale;
+            }
         }
-        return Some((part, cached.filename.clone()));
+        return AttachmentResolution::Resolved(part, cached.filename.clone());
     }
 
-    let filename = match part.filename.as_deref() {
-        Some(raw_name) if !looks_encoded_header_value(raw_name) => raw_name.to_owned(),
-        Some(_) => return None,
-        None if part.mime_type.eq_ignore_ascii_case("message/rfc822") => return None,
-        None if part.mime_type.eq_ignore_ascii_case("text/calendar") => "invite.ics".to_owned(),
-        None => format!("attachment-{}", index + 1),
+    if let Some(raw_name) = part.filename.as_deref() {
+        let decoded = mail_mime::decode_filename(raw_name);
+        if looks_encoded_header_value(raw_name)
+            && (decoded.is_empty() || looks_encoded_header_value(&decoded))
+        {
+            return AttachmentResolution::RawFallback;
+        }
+        if !decoded.is_empty() {
+            return AttachmentResolution::Resolved(part, decoded);
+        }
+    }
+
+    let filename = if part.mime_type.eq_ignore_ascii_case("message/rfc822") {
+        return AttachmentResolution::RawFallback;
+    } else if part.mime_type.eq_ignore_ascii_case("text/calendar") {
+        "invite.ics".to_owned()
+    } else {
+        format!("attachment-{}", index + 1)
     };
-    Some((part, filename))
+    AttachmentResolution::Resolved(part, filename)
 }
 
 fn decoded_size_matches(
@@ -2609,73 +2636,74 @@ async fn save_attachment_with<C: AttachmentFetchClient>(
         let mut clear_stale_persisted = false;
         match parts_result {
             Ok(Some(parts)) => {
-                if let Some((part, filename)) =
-                    resolve_attachment_part(&parts, index, cached_attachment.as_ref())
-                {
-                    match client.fetch_section(&remote_name, uid, &part.section).await {
-                        Ok(raw_section) => {
-                            let encoding = part.transfer_encoding.clone();
-                            let part_octets = part.octets;
-                            let cached_size = cached_attachment.as_ref().map(|att| att.size);
-                            let section_dir = directory.to_path_buf();
-                            let section_subdir = subdir.clone();
-                            let saved = run_blocking(move || {
-                                let Ok(decoded) =
-                                    mail_mime::decode_transfer_encoding(&raw_section, &encoding)
-                                else {
-                                    return Ok(None);
-                                };
-                                if cached_size.is_some_and(|size| {
-                                    !decoded_size_matches(
-                                        decoded.len() as u64,
-                                        size,
-                                        part_octets,
+                match resolve_attachment_part(&parts, index, cached_attachment.as_ref()) {
+                    AttachmentResolution::Resolved(part, filename) => {
+                        match client.fetch_section(&remote_name, uid, &part.section).await {
+                            Ok(raw_section) => {
+                                let encoding = part.transfer_encoding.clone();
+                                let part_octets = part.octets;
+                                let cached_size = cached_attachment.as_ref().map(|att| att.size);
+                                let section_dir = directory.to_path_buf();
+                                let section_subdir = subdir.clone();
+                                let saved = run_blocking(move || {
+                                    let Ok(decoded) = mail_mime::decode_transfer_encoding(
+                                        &raw_section,
                                         &encoding,
+                                    ) else {
+                                        return Ok(None);
+                                    };
+                                    if cached_size.is_some_and(|size| {
+                                        !decoded_size_matches(
+                                            decoded.len() as u64,
+                                            size,
+                                            part_octets,
+                                            &encoding,
+                                        )
+                                    }) {
+                                        return Ok(None);
+                                    }
+                                    crate::write_contained_file(
+                                        &section_dir,
+                                        &section_subdir,
+                                        &filename,
+                                        &decoded,
                                     )
-                                }) {
-                                    return Ok(None);
+                                    .map(Some)
+                                })
+                                .await?;
+                                if let Some(saved) = saved {
+                                    if !from_persisted {
+                                        let store_for_save = store.clone();
+                                        let parts_to_save = parts;
+                                        let _ = run_blocking(move || {
+                                            store_for_save
+                                                .save_bodystructure(email_id, &parts_to_save)
+                                        })
+                                        .await;
+                                    }
+                                    return Ok(saved);
                                 }
-                                crate::write_contained_file(
-                                    &section_dir,
-                                    &section_subdir,
-                                    &filename,
-                                    &decoded,
-                                )
-                                .map(Some)
-                            })
-                            .await?;
-                            if let Some(saved) = saved {
-                                if !from_persisted {
-                                    let store_for_save = store.clone();
-                                    let parts_to_save = parts;
-                                    let _ = run_blocking(move || {
-                                        store_for_save.save_bodystructure(email_id, &parts_to_save)
-                                    })
-                                    .await;
+                                if from_persisted {
+                                    clear_stale_persisted = true;
                                 }
-                                return Ok(saved);
                             }
-                            if from_persisted {
-                                clear_stale_persisted = true;
+                            Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+                            Err(Error::Server(message)) if message.contains("maximum size") => {
+                                return Err(Error::Server(message));
                             }
-                        }
-                        Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
-                        Err(Error::Server(message)) if message.contains("maximum size") => {
-                            return Err(Error::Server(message));
-                        }
-                        Err(_) => {
-                            if from_persisted {
-                                clear_stale_persisted = true;
+                            Err(_) => {
+                                if from_persisted {
+                                    clear_stale_persisted = true;
+                                }
                             }
                         }
                     }
-                } else if from_persisted
-                    && !parts.iter().any(|part| {
-                        is_tnef_mime_type(&part.mime_type)
-                            || part.filename.as_deref().is_some_and(is_tnef_filename)
-                    })
-                {
-                    clear_stale_persisted = true;
+                    AttachmentResolution::RawFallback => {}
+                    AttachmentResolution::Stale => {
+                        if from_persisted {
+                            clear_stale_persisted = true;
+                        }
+                    }
                 }
             }
             Err(Error::Network(ref message)) if message.contains("during parsing") => {}
@@ -2844,22 +2872,26 @@ async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
     let mut parts_for_persistence = None;
     let mut clear_stale_persisted = false;
     if let Some(parts) = body_structure {
-        let is_tnef_structure = parts.iter().any(|part| {
-            is_tnef_mime_type(&part.mime_type)
-                || part.filename.as_deref().is_some_and(is_tnef_filename)
-        });
+        let mut had_stale_or_failed_section = false;
         let mut resolved = Vec::with_capacity(uncached.len());
         for &index in &uncached {
             let cached = cached_attachments.get(&index);
-            if let Some((part, filename)) = resolve_attachment_part(&parts, index, cached) {
-                resolved.push(ResolvedAttachment {
-                    index,
-                    part,
-                    filename,
-                    cached_size: cached.map(|att| att.size),
-                });
-            } else {
-                needs_raw.push(index);
+            match resolve_attachment_part(&parts, index, cached) {
+                AttachmentResolution::Resolved(part, filename) => {
+                    resolved.push(ResolvedAttachment {
+                        index,
+                        part,
+                        filename,
+                        cached_size: cached.map(|att| att.size),
+                    });
+                }
+                AttachmentResolution::RawFallback => {
+                    needs_raw.push(index);
+                }
+                AttachmentResolution::Stale => {
+                    needs_raw.push(index);
+                    had_stale_or_failed_section = true;
+                }
             }
         }
 
@@ -2907,6 +2939,7 @@ async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
                                     retry_single.push(item);
                                 } else {
                                     needs_raw.push(item.index);
+                                    had_stale_or_failed_section = true;
                                 }
                             }
                         }
@@ -2923,6 +2956,7 @@ async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
                         for item in batch {
                             needs_raw.push(item.index);
                         }
+                        had_stale_or_failed_section = true;
                     }
                 }
             }
@@ -2944,6 +2978,7 @@ async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
                     }
                     Err(Error::Network(ref message)) if message.contains("during parsing") => {
                         needs_raw.push(item.index);
+                        had_stale_or_failed_section = true;
                     }
                     Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
                     Err(Error::Server(message)) if message.contains("maximum size") => {
@@ -2951,6 +2986,7 @@ async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
                     }
                     Err(_) => {
                         needs_raw.push(item.index);
+                        had_stale_or_failed_section = true;
                     }
                 }
             }
@@ -2994,13 +3030,14 @@ async fn save_attachments_with_cache_mode<C: AttachmentFetchClient>(
                         results_by_index.insert(index, res);
                     } else {
                         needs_raw.push(index);
+                        had_stale_or_failed_section = true;
                     }
                 }
             }
         }
         if !from_persisted && needs_raw.is_empty() {
             parts_for_persistence = Some(parts);
-        } else if from_persisted && !needs_raw.is_empty() && !is_tnef_structure {
+        } else if from_persisted && had_stale_or_failed_section {
             clear_stale_persisted = true;
         }
     } else {
