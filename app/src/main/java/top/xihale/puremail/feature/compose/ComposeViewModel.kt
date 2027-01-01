@@ -1190,6 +1190,9 @@ class ComposeViewModel(
                                         replyTo = refEmail.replyTo,
                                         listId = refEmail.listId,
                                         streamKey = refEmail.streamKey,
+                                        to = refEmail.to,
+                                        cc = refEmail.cc,
+                                        senderAuth = refEmail.senderAuth ?: refBody?.senderAuth,
                                     )
                                 if (replyToMismatch.hasAnyMismatch) {
                                     replyToRedirectNotice =
@@ -1222,6 +1225,9 @@ class ComposeViewModel(
                                         replyTo = refEmail.replyTo,
                                         listId = refEmail.listId,
                                         streamKey = refEmail.streamKey,
+                                        to = refEmail.to,
+                                        cc = refEmail.cc,
+                                        senderAuth = refEmail.senderAuth ?: refBody?.senderAuth,
                                     )
                                 if (replyToMismatch.hasAnyMismatch) {
                                     replyToRedirectNotice =

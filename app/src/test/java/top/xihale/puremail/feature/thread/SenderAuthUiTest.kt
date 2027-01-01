@@ -57,6 +57,7 @@ class SenderAuthUiTest {
                 from = from,
                 replyTo = replyTo,
                 listId = "dev-list.lists.example.org",
+                to = replyTo,
             ),
         )
         assertEquals(
@@ -65,6 +66,7 @@ class SenderAuthUiTest {
                 from = from,
                 replyTo = replyTo,
                 listId = "dev-list.lists.example.org",
+                to = replyTo,
             ),
         )
         assertFalse(
@@ -72,6 +74,7 @@ class SenderAuthUiTest {
                 from = from,
                 replyTo = replyTo,
                 streamKey = "list:dev-list.lists.example.org",
+                cc = replyTo,
             ),
         )
         assertEquals(
@@ -80,8 +83,146 @@ class SenderAuthUiTest {
                 from = from,
                 replyTo = replyTo,
                 streamKey = "list:dev-list.lists.example.org",
+                cc = replyTo,
             ),
         )
+    }
+
+    @Test
+    fun replyToMismatch_suppressesMailingListWhenSignedByAlignsWithReplyToDomain() {
+        val from = listOf(Address(email = "alice@example.org"))
+        val replyTo = listOf(Address(email = "dev-list@lists.example.org"))
+        val senderAuth =
+            SenderAuth(
+                spf = AuthStatus.PASS,
+                dkim = AuthStatus.PASS,
+                dmarc = AuthStatus.PASS,
+                signedBy = "lists.example.org",
+                verdict = AuthVerdict.VERIFIED,
+            )
+
+        assertFalse(
+            hasReplyToMismatch(
+                from = from,
+                replyTo = replyTo,
+                listId = "dev-list.lists.example.org",
+                to = listOf(Address(email = "subscriber@puremail.app")),
+                senderAuth = senderAuth,
+            ),
+        )
+        assertEquals(
+            ReplyToMismatchLevel.NONE,
+            classifyReplyToMismatch(
+                from = from,
+                replyTo = replyTo,
+                listId = "dev-list.lists.example.org",
+                to = listOf(Address(email = "subscriber@puremail.app")),
+                senderAuth = senderAuth,
+            ),
+        )
+    }
+
+    @Test
+    fun replyToMismatch_flagsForgedListIdWithUnrelatedCrossDomainReplyTo() {
+        val from = listOf(Address(name = "Billing", email = "billing@acme-corp.com"))
+        val replyTo = listOf(Address(email = "urgent-payouts@external-mail.net"))
+        val to = listOf(Address(email = "victim@puremail.app"))
+
+        val summaryByListId =
+            analyzeReplyToMismatch(
+                from = from,
+                replyTo = replyTo,
+                listId = "dev-list.lists.example.org",
+                to = to,
+            )
+        assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, summaryByListId.level)
+        assertEquals("urgent-payouts@external-mail.net", summaryByListId.primaryAddress?.email)
+
+        val summaryByStreamKey =
+            analyzeReplyToMismatch(
+                from = from,
+                replyTo = replyTo,
+                streamKey = "list:dev-list.lists.example.org",
+                to = to,
+            )
+        assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, summaryByStreamKey.level)
+        assertEquals("urgent-payouts@external-mail.net", summaryByStreamKey.primaryAddress?.email)
+    }
+
+    @Test
+    fun replyToMismatch_flagsForgedListIdMatchingReplyToWhenAbsentFromRecipientsAndUnsigned() {
+        val from = listOf(Address(email = "billing@acme-corp.com"))
+        val replyTo = listOf(Address(email = "attacker@evil-mail.net"))
+        val to = listOf(Address(email = "victim@puremail.app"))
+
+        val summary =
+            analyzeReplyToMismatch(
+                from = from,
+                replyTo = replyTo,
+                listId = "attacker.evil-mail.net",
+                to = to,
+            )
+        assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, summary.level)
+        assertEquals("attacker@evil-mail.net", summary.primaryAddress?.email)
+    }
+
+    @Test
+    fun replyToMismatch_flagsMailingListWhenSenderAuthFailed() {
+        val from = listOf(Address(email = "alice@example.org"))
+        val replyTo = listOf(Address(email = "dev-list@lists.example.org"))
+        val failedAuth =
+            SenderAuth(
+                spf = AuthStatus.FAIL,
+                dkim = AuthStatus.NONE,
+                dmarc = AuthStatus.FAIL,
+                signedBy = "lists.example.org",
+                verdict = AuthVerdict.FAILED,
+            )
+
+        val summary =
+            analyzeReplyToMismatch(
+                from = from,
+                replyTo = replyTo,
+                listId = "dev-list.lists.example.org",
+                to = replyTo,
+                senderAuth = failedAuth,
+            )
+        assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, summary.level)
+        assertEquals("dev-list@lists.example.org", summary.primaryAddress?.email)
+    }
+
+    @Test
+    fun replyToMismatch_multiAddressReplyToWithLegitimateListStillFlagsAttacker() {
+        val from = listOf(Address(email = "alice@example.org"))
+        val listAddress = Address(email = "dev-list@lists.example.org")
+        val attackerAddress = Address(email = "urgent-payouts@external-mail.net")
+
+        val summary =
+            analyzeReplyToMismatch(
+                from = from,
+                replyTo = listOf(listAddress, attackerAddress),
+                listId = "dev-list.lists.example.org",
+                to = listOf(listAddress),
+            )
+        assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, summary.level)
+        assertEquals("urgent-payouts@external-mail.net", summary.primaryAddress?.email)
+        assertEquals(0, summary.additionalMismatchCount)
+    }
+
+    @Test
+    fun replyToMismatch_doesNotTreatTwoLabelListIdTldAsMatchingDomain() {
+        val from = listOf(Address(email = "billing@acme-corp.com"))
+        val replyTo = listOf(Address(email = "attacker@other.net"))
+
+        val summary =
+            analyzeReplyToMismatch(
+                from = from,
+                replyTo = replyTo,
+                listId = "evil.net",
+                to = replyTo,
+            )
+        assertEquals(ReplyToMismatchLevel.CROSS_DOMAIN, summary.level)
+        assertEquals("attacker@other.net", summary.primaryAddress?.email)
     }
 
     @Test
