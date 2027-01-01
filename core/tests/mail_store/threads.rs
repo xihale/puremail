@@ -8549,6 +8549,20 @@ fn unthreaded_query_plans_use_email_mailbox_indexes_without_temp_btree_or_mailbo
                     role: Some(MailboxRole::Trash),
                     selectable: true,
                 },
+                RemoteMailbox {
+                    remote_name: "Sent".into(),
+                    name: "Sent".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Sent),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Drafts".into(),
+                    name: "Drafts".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Drafts),
+                    selectable: true,
+                },
             ],
         )
         .unwrap();
@@ -8559,6 +8573,16 @@ fn unthreaded_query_plans_use_email_mailbox_indexes_without_temp_btree_or_mailbo
         .id;
     let archive = store
         .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+    let sent = store
+        .mailbox_by_role("alice", MailboxRole::Sent)
+        .unwrap()
+        .unwrap()
+        .id;
+    let drafts = store
+        .mailbox_by_role("alice", MailboxRole::Drafts)
         .unwrap()
         .unwrap()
         .id;
@@ -8576,6 +8600,14 @@ fn unthreaded_query_plans_use_email_mailbox_indexes_without_temp_btree_or_mailbo
         .map(|i| message(i, &format!("a{i}@x"), &[], i64::from(i) * 1_000, false))
         .collect();
     store.insert_messages("alice", archive, &arch_msgs).unwrap();
+    let sent_msgs: Vec<_> = (251..=270_u32)
+        .map(|i| message(i, &format!("s{i}@x"), &[], i64::from(i) * 1_000, true))
+        .collect();
+    store.insert_messages("alice", sent, &sent_msgs).unwrap();
+    let draft_msgs: Vec<_> = (271..=290_u32)
+        .map(|i| message(i, &format!("d{i}@x"), &[], i64::from(i) * 1_000, true))
+        .collect();
+    store.insert_messages("alice", drafts, &draft_msgs).unwrap();
 
     // Mute a few threads so Muted scope has rows.
     let muted_e = store
@@ -8613,47 +8645,94 @@ fn unthreaded_query_plans_use_email_mailbox_indexes_without_temp_btree_or_mailbo
             "Unified Inbox (page 1)",
             ThreadScope::Unified,
             None,
-            "email_mailbox_unified_inbox_idx",
+            &["email_mailbox_unified_inbox_idx"][..],
+            false,
         ),
         (
             "Unified Inbox (page 2)",
             ThreadScope::Unified,
             Some("150000:150"),
-            "email_mailbox_unified_inbox_idx",
+            &["email_mailbox_unified_inbox_idx"][..],
+            false,
         ),
         (
             "Single INBOX (page 1)",
             ThreadScope::Mailbox(inbox),
             None,
-            "email_mailbox_by_date_idx",
+            &["email_mailbox_by_date_idx"][..],
+            false,
         ),
         (
             "Single INBOX (page 2)",
             ThreadScope::Mailbox(inbox),
             Some("150000:150"),
-            "email_mailbox_by_date_idx",
+            &["email_mailbox_by_date_idx"][..],
+            false,
+        ),
+        (
+            "UnifiedSent (page 1)",
+            ThreadScope::UnifiedSent,
+            None,
+            &[
+                "email_mailbox_sent_by_date_idx",
+                "email_mailbox_sent_by_email_idx",
+            ][..],
+            true,
+        ),
+        (
+            "UnifiedSent (page 2)",
+            ThreadScope::UnifiedSent,
+            Some("260000:260"),
+            &[
+                "email_mailbox_sent_by_date_idx",
+                "email_mailbox_sent_by_email_idx",
+            ][..],
+            true,
+        ),
+        (
+            "UnifiedDrafts (page 1)",
+            ThreadScope::UnifiedDrafts,
+            None,
+            &[
+                "email_mailbox_drafts_by_date_idx",
+                "email_mailbox_drafts_by_email_idx",
+            ][..],
+            true,
+        ),
+        (
+            "UnifiedDrafts (page 2)",
+            ThreadScope::UnifiedDrafts,
+            Some("280000:280"),
+            &[
+                "email_mailbox_drafts_by_date_idx",
+                "email_mailbox_drafts_by_email_idx",
+            ][..],
+            true,
         ),
         (
             "UnifiedAllMail",
             ThreadScope::UnifiedAllMail,
             None,
-            "email_mailbox_by_effective_ts_idx",
+            &["email_mailbox_by_effective_ts_idx"][..],
+            false,
         ),
         (
             "UnifiedStarred",
             ThreadScope::UnifiedStarred,
             None,
-            "email_mailbox_flagged_by_date_idx",
+            &["email_mailbox_flagged_by_date_idx"][..],
+            false,
         ),
         (
             "Muted",
             ThreadScope::Muted,
             None,
-            "email_mailbox_muted_by_date_idx",
+            &["email_mailbox_muted_by_date_idx"][..],
+            false,
         ),
     ];
 
-    for (label, scope, cursor, expected_idx) in list_cases {
+    for (label, scope, cursor, expected_idxs, forbid_mailbox_join) in list_cases {
         let (sql, values) = list_threads_query_with_grouping(
             scope,
             &ThreadFilter::default(),
@@ -8666,6 +8745,12 @@ fn unthreaded_query_plans_use_email_mailbox_indexes_without_temp_btree_or_mailbo
             !sql.contains("mailbox_thread"),
             "{label} SQL unexpectedly references mailbox_thread:\n{sql}"
         );
+        if forbid_mailbox_join {
+            assert!(
+                !sql.contains("CROSS JOIN mailbox m"),
+                "{label} SQL unexpectedly joins mailbox:\n{sql}"
+            );
+        }
         let plan = explain(&sql, &values);
         assert!(
             !plan.contains("USE TEMP B-TREE FOR ORDER BY"),
@@ -8675,10 +8760,12 @@ fn unthreaded_query_plans_use_email_mailbox_indexes_without_temp_btree_or_mailbo
             !plan.contains("mailbox_thread"),
             "{label} plan unexpectedly touched mailbox_thread:\n{plan}"
         );
-        assert!(
-            plan.contains(expected_idx),
-            "{label} plan did not use expected index {expected_idx}:\n{plan}"
-        );
+        for expected_idx in expected_idxs {
+            assert!(
+                plan.contains(expected_idx),
+                "{label} plan did not use expected index {expected_idx}:\n{plan}"
+            );
+        }
     }
 
     let pinned_cases = [
@@ -8715,6 +8802,256 @@ fn unthreaded_query_plans_use_email_mailbox_indexes_without_temp_btree_or_mailbo
             "{label} plan did not use expected index {expected_idx}:\n{plan}"
         );
     }
+}
+
+#[test]
+fn unthreaded_sent_and_drafts_dedup_pagination_moves_and_role_trigger() {
+    let (store, _dir) = crate::test_support::store();
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    let mb = |name: &str, role: Option<MailboxRole>| RemoteMailbox {
+        remote_name: name.into(),
+        name: name.into(),
+        depth: 0,
+        role,
+        selectable: true,
+    };
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                mb("INBOX", Some(MailboxRole::Inbox)),
+                mb("Sent", Some(MailboxRole::Sent)),
+                mb("Sent Items", Some(MailboxRole::Sent)),
+                mb("Drafts", Some(MailboxRole::Drafts)),
+                mb("Saved Drafts", Some(MailboxRole::Drafts)),
+                mb("Custom", None),
+            ],
+        )
+        .unwrap();
+    let mailboxes = store.list_mailboxes(Some("alice")).unwrap();
+    let id_of = |name: &str| mailboxes.iter().find(|m| m.remote_name == name).unwrap().id;
+    let inbox = id_of("INBOX");
+    let sent_1 = id_of("Sent");
+    let sent_2 = id_of("Sent Items");
+    let drafts_1 = id_of("Drafts");
+    let drafts_2 = id_of("Saved Drafts");
+    let custom = id_of("Custom");
+    assert!(sent_2 > sent_1);
+    assert!(drafts_2 > drafts_1);
+
+    // Same email linked to two Sent mailboxes should deduplicate to the highest mailbox_id (sent_2).
+    store
+        .insert_messages(
+            "alice",
+            sent_1,
+            &[
+                message(1, "dup-sent@x", &[], 3_000, true),
+                message(2, "only-sent1@x", &[], 1_000, true),
+            ],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            sent_2,
+            &[
+                message(3, "dup-sent@x", &[], 3_000, true),
+                message(4, "only-sent2@x", &[], 2_000, true),
+            ],
+        )
+        .unwrap();
+
+    // Same email linked to two Drafts mailboxes should deduplicate to the highest mailbox_id (drafts_2).
+    store
+        .insert_messages(
+            "alice",
+            drafts_1,
+            &[
+                message(10, "dup-draft@x", &[], 3_500, true),
+                message(11, "only-draft1@x", &[], 1_500, true),
+            ],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            drafts_2,
+            &[
+                message(12, "dup-draft@x", &[], 3_500, true),
+                message(13, "only-draft2@x", &[], 2_500, true),
+            ],
+        )
+        .unwrap();
+
+    let collect_unthreaded = |scope: ThreadScope| -> Vec<(i64, i64, i64)> {
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = store
+                .list_threads_with_grouping(
+                    scope,
+                    &ThreadFilter::default(),
+                    None,
+                    cursor.as_deref(),
+                    1,
+                    false,
+                )
+                .unwrap();
+            for item in page.threads {
+                all.push((item.latest.id, item.mailbox_id, item.last_received_at));
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        all
+    };
+
+    let e_dup_sent = store
+        .email_id_by_message_id("alice", sent_1, "dup-sent@x")
+        .unwrap()
+        .unwrap();
+    let e_sent1 = store
+        .email_id_by_message_id("alice", sent_1, "only-sent1@x")
+        .unwrap()
+        .unwrap();
+    let e_sent2 = store
+        .email_id_by_message_id("alice", sent_2, "only-sent2@x")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        collect_unthreaded(ThreadScope::UnifiedSent),
+        vec![
+            (e_dup_sent, sent_2, 3_000),
+            (e_sent2, sent_2, 2_000),
+            (e_sent1, sent_1, 1_000),
+        ]
+    );
+
+    let e_dup_draft = store
+        .email_id_by_message_id("alice", drafts_1, "dup-draft@x")
+        .unwrap()
+        .unwrap();
+    let e_draft1 = store
+        .email_id_by_message_id("alice", drafts_1, "only-draft1@x")
+        .unwrap()
+        .unwrap();
+    let e_draft2 = store
+        .email_id_by_message_id("alice", drafts_2, "only-draft2@x")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        collect_unthreaded(ThreadScope::UnifiedDrafts),
+        vec![
+            (e_dup_draft, drafts_2, 3_500),
+            (e_draft2, drafts_2, 2_500),
+            (e_draft1, drafts_1, 1_500),
+        ]
+    );
+
+    // Local move updates email_mailbox.mailbox_role for target mailbox.
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[message(20, "movable@x", &[], 4_000, true)],
+        )
+        .unwrap();
+    let e_movable = store
+        .email_id_by_message_id("alice", inbox, "movable@x")
+        .unwrap()
+        .unwrap();
+    let role_of = |mailbox_id: i64, email_id: i64| -> Option<String> {
+        store
+            .read()
+            .query_row(
+                "SELECT mailbox_role FROM email_mailbox WHERE mailbox_id = ?1 AND email_id = ?2",
+                rusqlite::params![mailbox_id, email_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(role_of(inbox, e_movable).as_deref(), Some("inbox"));
+
+    store
+        .move_emails(&[e_movable], inbox, Some(sent_1))
+        .unwrap();
+    assert_eq!(role_of(sent_1, e_movable).as_deref(), Some("sent"));
+    assert_eq!(
+        collect_unthreaded(ThreadScope::UnifiedSent)[0],
+        (e_movable, sent_1, 4_000)
+    );
+
+    store
+        .move_emails(&[e_movable], sent_1, Some(drafts_1))
+        .unwrap();
+    assert_eq!(role_of(drafts_1, e_movable).as_deref(), Some("drafts"));
+    assert_eq!(
+        collect_unthreaded(ThreadScope::UnifiedDrafts)[0],
+        (e_movable, drafts_1, 4_000)
+    );
+    assert!(
+        !collect_unthreaded(ThreadScope::UnifiedSent)
+            .iter()
+            .any(|&(id, _, _)| id == e_movable)
+    );
+
+    store
+        .move_emails(&[e_movable], drafts_1, Some(custom))
+        .unwrap();
+    assert_eq!(role_of(custom, e_movable), None);
+    assert!(
+        !collect_unthreaded(ThreadScope::UnifiedDrafts)
+            .iter()
+            .any(|&(id, _, _)| id == e_movable)
+    );
+
+    // Role reassignment via replace_mailboxes fires mailbox_after_update_role_email_mailbox trigger.
+    let update_custom_role = |role: Option<MailboxRole>| {
+        store
+            .replace_mailboxes(
+                "alice",
+                &[
+                    mb("INBOX", Some(MailboxRole::Inbox)),
+                    mb("Sent", Some(MailboxRole::Sent)),
+                    mb("Sent Items", Some(MailboxRole::Sent)),
+                    mb("Drafts", Some(MailboxRole::Drafts)),
+                    mb("Saved Drafts", Some(MailboxRole::Drafts)),
+                    mb("Custom", role),
+                ],
+            )
+            .unwrap();
+    };
+
+    update_custom_role(Some(MailboxRole::Sent));
+    assert_eq!(role_of(custom, e_movable).as_deref(), Some("sent"));
+    assert_eq!(
+        collect_unthreaded(ThreadScope::UnifiedSent)[0],
+        (e_movable, custom, 4_000)
+    );
+
+    update_custom_role(Some(MailboxRole::Drafts));
+    assert_eq!(role_of(custom, e_movable).as_deref(), Some("drafts"));
+    assert!(
+        !collect_unthreaded(ThreadScope::UnifiedSent)
+            .iter()
+            .any(|&(id, _, _)| id == e_movable)
+    );
+    assert_eq!(
+        collect_unthreaded(ThreadScope::UnifiedDrafts)[0],
+        (e_movable, custom, 4_000)
+    );
+
+    update_custom_role(None);
+    assert_eq!(role_of(custom, e_movable), None);
+    assert!(
+        !collect_unthreaded(ThreadScope::UnifiedDrafts)
+            .iter()
+            .any(|&(id, _, _)| id == e_movable)
+    );
 }
 
 #[test]
@@ -8956,6 +9293,177 @@ fn benchmark_unthreaded_list_and_pinned_20k_emails() {
     assert!(
         pinned_zero_ms < 0.2,
         "expected unthreaded pinned inbox (0 pinned) median < 0.2 ms, got {pinned_zero_ms:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_unthreaded_sent_and_drafts_50k_emails() {
+    let (store, _dir) = crate::test_support::store();
+    for acc in ["alice", "bob"] {
+        store
+            .insert_account(&crate::test_support::account(acc))
+            .unwrap();
+        store
+            .replace_mailboxes(
+                acc,
+                &[
+                    RemoteMailbox {
+                        remote_name: "INBOX".into(),
+                        name: "INBOX".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Inbox),
+                        selectable: true,
+                    },
+                    RemoteMailbox {
+                        remote_name: "Archive".into(),
+                        name: "Archive".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Archive),
+                        selectable: true,
+                    },
+                    RemoteMailbox {
+                        remote_name: "Sent".into(),
+                        name: "Sent".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Sent),
+                        selectable: true,
+                    },
+                    RemoteMailbox {
+                        remote_name: "Drafts".into(),
+                        name: "Drafts".into(),
+                        depth: 0,
+                        role: Some(MailboxRole::Drafts),
+                        selectable: true,
+                    },
+                ],
+            )
+            .unwrap();
+    }
+
+    let mb_id =
+        |acc: &str, role: MailboxRole| store.mailbox_by_role(acc, role).unwrap().unwrap().id;
+    let alice_inbox = mb_id("alice", MailboxRole::Inbox);
+    let alice_archive = mb_id("alice", MailboxRole::Archive);
+    let alice_sent = mb_id("alice", MailboxRole::Sent);
+    let alice_drafts = mb_id("alice", MailboxRole::Drafts);
+    let bob_inbox = mb_id("bob", MailboxRole::Inbox);
+    let bob_archive = mb_id("bob", MailboxRole::Archive);
+    let bob_sent = mb_id("bob", MailboxRole::Sent);
+    let bob_drafts = mb_id("bob", MailboxRole::Drafts);
+
+    // Seed 50,000 messages: 49,960 in INBOX/Archive, 20 in Sent, 20 in Drafts.
+    store
+        .write_tx(|tx| {
+            let mut insert_thread = tx
+                .transaction
+                .prepare("INSERT INTO thread (id, account_id, root, is_muted) VALUES (?1, ?2, ?3, 0)")
+                .storage()?;
+            let mut insert_email = tx
+                .transaction
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, is_flagged)
+                     VALUES (?1, ?2, ?3, ?4, '[]', '[]', '[]', '[]', ?5, 1, 0)",
+                )
+                .storage()?;
+            let mut insert_em = tx
+                .transaction
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned, effective_ts, unified, is_muted, is_snoozed, pinned_at, mailbox_role)
+                     VALUES (?1, ?2, ?3, 1, 0, 0, 0, 0, ?4, ?5, 0, 0, NULL, ?6)",
+                )
+                .storage()?;
+
+            for id in 1..=50_000_i64 {
+                let is_alice = id % 2 == 0;
+                let acc = if is_alice { "alice" } else { "bob" };
+                let ts = 1_700_000_000_000_i64 + id * 1_000;
+                let (mailbox_id, unified, role) = if id <= 20 {
+                    (if is_alice { alice_sent } else { bob_sent }, 0_i64, "sent")
+                } else if id <= 40 {
+                    (
+                        if is_alice { alice_drafts } else { bob_drafts },
+                        0_i64,
+                        "drafts",
+                    )
+                } else if id % 4 != 0 {
+                    (if is_alice { alice_inbox } else { bob_inbox }, 1_i64, "inbox")
+                } else {
+                    (
+                        if is_alice { alice_archive } else { bob_archive },
+                        0_i64,
+                        "archive",
+                    )
+                };
+                insert_thread
+                    .execute(rusqlite::params![id, acc, format!("t{id}@x")])
+                    .storage()?;
+                insert_email
+                    .execute(rusqlite::params![id, acc, id, format!("Subject {id}"), ts])
+                    .storage()?;
+                insert_em
+                    .execute(rusqlite::params![mailbox_id, id, id, ts, unified, role])
+                    .storage()?;
+            }
+            tx.transaction.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    fn bench_ms(mut f: impl FnMut()) -> (f64, f64) {
+        for _ in 0..10 {
+            f();
+        }
+        let mut samples = Vec::with_capacity(51);
+        for _ in 0..51 {
+            let start = std::time::Instant::now();
+            f();
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(|a, b| a.total_cmp(b));
+        (
+            samples[samples.len() / 2],
+            samples[(samples.len() * 95) / 100],
+        )
+    }
+
+    let (sent_p50, sent_p95) = bench_ms(|| {
+        let page = store
+            .list_threads_with_grouping(
+                ThreadScope::UnifiedSent,
+                &ThreadFilter::default(),
+                None,
+                None,
+                50,
+                false,
+            )
+            .unwrap();
+        assert_eq!(page.threads.len(), 20);
+    });
+    let (drafts_p50, drafts_p95) = bench_ms(|| {
+        let page = store
+            .list_threads_with_grouping(
+                ThreadScope::UnifiedDrafts,
+                &ThreadFilter::default(),
+                None,
+                None,
+                50,
+                false,
+            )
+            .unwrap();
+        assert_eq!(page.threads.len(), 20);
+    });
+
+    println!(
+        "50k-email unthreaded (20 sent, 20 drafts): UnifiedSent p50={sent_p50:.3}ms p95={sent_p95:.3}ms | UnifiedDrafts p50={drafts_p50:.3}ms p95={drafts_p95:.3}ms"
+    );
+    assert!(
+        sent_p50 < 1.0,
+        "expected unthreaded UnifiedSent p50 < 1.0 ms, got {sent_p50:.3} ms"
+    );
+    assert!(
+        drafts_p50 < 1.0,
+        "expected unthreaded UnifiedDrafts p50 < 1.0 ms, got {drafts_p50:.3} ms"
     );
 }
 
