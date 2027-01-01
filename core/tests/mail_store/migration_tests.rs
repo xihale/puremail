@@ -1834,3 +1834,113 @@ fn migration_0059_backfills_email_mailbox_denormalized_columns_and_creates_index
     drop(store);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0060_backfills_sender_sort_key_and_creates_sort_order_indexes() {
+    let directory = std::env::temp_dir().join(format!(
+        "mail-store-mig60-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..59]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES
+                     (1, 'a', 'INBOX', 'INBOX', 'inbox');
+                   INSERT INTO thread (id, account_id, root) VALUES
+                     (1, 'a', 't1'),
+                     (2, 'a', 't2'),
+                     (3, 'a', 't3'),
+                     (4, 'a', 't4');
+                   INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at) VALUES
+                     (10, 'a', 1, 'Trimmed name', '[{"name":"  Alice Smith  ","email":"alice@x.org"}]', '[]', '[]', '[]', 1000),
+                     (11, 'a', 1, 'Latest reply', '[{"name":"Team: Ops","email":"ops@x.org"}]', '[]', '[]', '[]', 2000),
+                     (12, 'a', 2, 'Blank name email fallback', '[{"name":"   ","email":"  BOB@Example.COM  "}]', '[]', '[]', '[]', 3000),
+                     (13, 'a', 3, 'No name email fallback', '[{"email":"Charlie@x.org"}]', '[]', '[]', '[]', 4000),
+                     (14, 'a', 4, 'Empty sender', '[]', '[]', '[]', '[]', 5000);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid, effective_ts, unified, is_muted, is_snoozed) VALUES
+                     (1, 10, 1, 1000, 1, 0, 0),
+                     (1, 11, 2, 2000, 1, 0, 0),
+                     (1, 12, 3, 3000, 1, 0, 0),
+                     (1, 13, 4, 4000, 1, 0, 0),
+                     (1, 14, 5, 5000, 1, 0, 0);
+                   INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, mailbox_role, latest_email_id, last_received_at, message_count, unread_count, is_flagged, is_pinned, is_muted, has_attachment, category) VALUES
+                     (1, 1, 'a', 1, 'inbox', 11, 2000, 2, 0, 0, 0, 0, 0, 0),
+                     (1, 2, 'a', 1, 'inbox', 12, 3000, 1, 0, 0, 0, 0, 0, 0),
+                     (1, 3, 'a', 1, 'inbox', 13, 4000, 1, 0, 0, 0, 0, 0, 0),
+                     (1, 4, 'a', 1, 'inbox', 14, 5000, 1, 0, 0, 0, 0, 0, 0);"#,
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    let conn = store.read();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert!(version >= 60, "expected user_version >= 60, got {version}");
+
+    let em_key = |email_id: i64| -> String {
+        conn.query_row(
+            "SELECT sender_sort_key FROM email_mailbox WHERE mailbox_id = 1 AND email_id = ?1",
+            [email_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(em_key(10), "alice smith");
+    assert_eq!(em_key(11), "team: ops");
+    assert_eq!(em_key(12), "bob@example.com");
+    assert_eq!(em_key(13), "charlie@x.org");
+    assert_eq!(em_key(14), "");
+
+    let mt_key = |thread_id: i64| -> String {
+        conn.query_row(
+            "SELECT sender_sort_key FROM mailbox_thread WHERE mailbox_id = 1 AND thread_id = ?1",
+            [thread_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(mt_key(1), "team: ops");
+    assert_eq!(mt_key(2), "bob@example.com");
+    assert_eq!(mt_key(3), "charlie@x.org");
+    assert_eq!(mt_key(4), "");
+
+    for expected_index in [
+        "mailbox_thread_unified_flagged",
+        "mailbox_thread_mailbox_flagged",
+        "mailbox_thread_unified_sender",
+        "mailbox_thread_mailbox_sender",
+        "email_mailbox_unified_unread_idx",
+        "email_mailbox_mailbox_unread_idx",
+        "email_mailbox_unified_flagged_idx",
+        "email_mailbox_mailbox_flagged_idx",
+        "email_mailbox_unified_sender_idx",
+        "email_mailbox_mailbox_sender_idx",
+    ] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                [expected_index],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(exists, "missing expected index {expected_index}");
+    }
+
+    drop(conn);
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}

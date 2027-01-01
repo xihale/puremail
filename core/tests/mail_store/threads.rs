@@ -9249,3 +9249,505 @@ fn list_inbox_items_bypasses_burst_bundling_when_sort_order_is_not_newest_first(
         );
     }
 }
+
+#[test]
+fn sort_orders_two_phase_buckets_and_sender_indexes_avoid_temp_btree_and_preserve_boundaries() {
+    let (store, _directory, inbox, archive) = setup();
+    let make_msg = |uid: u32,
+                    mid: &str,
+                    ts: i64,
+                    seen: bool,
+                    flagged: bool,
+                    name: Option<&str>,
+                    email: &str| {
+        let mut msg = message(uid, mid, &[], ts, seen);
+        msg.flags.flagged = flagged;
+        msg.headers.subject = Some(format!("M{uid}"));
+        msg.headers.from = if email.is_empty() && name.is_none() {
+            Vec::new()
+        } else {
+            vec![Address {
+                name: name.map(str::to_owned),
+                email: email.to_owned(),
+            }]
+        };
+        msg
+    };
+
+    // 4 unread (M9, M7, M5, M2), 5 read (M8, M6, M4, M3, M1)
+    // 4 flagged (M8, M7, M4, M2), 5 unflagged (M9, M6, M5, M3, M1)
+    let messages = vec![
+        make_msg(1, "m1@x", 1_000, true, false, Some("Zoe"), "zoe@x.test"),
+        make_msg(
+            2,
+            "m2@x",
+            2_000,
+            false,
+            true,
+            Some("  Alice  "),
+            "alice@x.test",
+        ),
+        make_msg(3, "m3@x", 3_000, true, false, Some("bob"), "bob@x.test"),
+        make_msg(4, "m4@x", 3_000, true, true, Some("ALICE"), "alice2@x.test"),
+        make_msg(5, "m5@x", 4_000, false, false, None, "charlie@x.test"),
+        make_msg(
+            6,
+            "m6@x",
+            5_000,
+            true,
+            false,
+            Some("Team: Ops"),
+            "ops@x.test",
+        ),
+        make_msg(7, "m7@x", 6_000, false, true, Some("   "), "dave@x.test"),
+        make_msg(8, "m8@x", 7_000, true, true, None, ""),
+        make_msg(9, "m9@x", 8_000, false, false, Some("Beta"), "beta@x.test"),
+    ];
+    store.insert_messages("alice", inbox, &messages).unwrap();
+
+    // Verify move_emails preserves sender_sort_key on email_mailbox and mailbox_thread.
+    let mut moved_msg = make_msg(
+        10,
+        "m10@x",
+        9_000,
+        true,
+        false,
+        Some("  Aaron  "),
+        "aaron@x.test",
+    );
+    moved_msg.headers.subject = Some("MovedAaron".into());
+    store
+        .insert_messages("alice", archive, &[moved_msg])
+        .unwrap();
+    let archive_threads = store
+        .list_threads(
+            ThreadScope::Mailbox(archive),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads;
+    assert_eq!(archive_threads.len(), 1);
+    store
+        .move_emails(&[archive_threads[0].latest.id], archive, Some(inbox))
+        .unwrap();
+
+    // Now inbox has 10 messages: 4 unread, 6 read; 4 flagged, 6 unflagged.
+    let config = BurstBundleConfig::default();
+    let scopes = [ThreadScope::Unified, ThreadScope::Mailbox(inbox)];
+    let orders = [
+        ThreadSortOrder::UnreadFirst,
+        ThreadSortOrder::StarredFirst,
+        ThreadSortOrder::SenderAsc,
+    ];
+
+    for scope in scopes {
+        for group_by_thread in [true, false] {
+            for sort_order in orders {
+                let filter = ThreadFilter {
+                    sort_order,
+                    ..Default::default()
+                };
+                let full_threads = store
+                    .list_threads_with_grouping(scope, &filter, None, None, 50, group_by_thread)
+                    .unwrap();
+                let expected: Vec<String> = full_threads
+                    .threads
+                    .iter()
+                    .map(|t| t.latest.subject.clone().unwrap())
+                    .collect();
+                assert_eq!(expected.len(), 10);
+
+                match sort_order {
+                    ThreadSortOrder::UnreadFirst => {
+                        assert_eq!(
+                            expected,
+                            vec![
+                                "M9",
+                                "M7",
+                                "M5",
+                                "M2",
+                                "MovedAaron",
+                                "M8",
+                                "M6",
+                                "M4",
+                                "M3",
+                                "M1"
+                            ]
+                        );
+                    }
+                    ThreadSortOrder::StarredFirst => {
+                        assert_eq!(
+                            expected,
+                            vec![
+                                "M8",
+                                "M7",
+                                "M4",
+                                "M2",
+                                "MovedAaron",
+                                "M9",
+                                "M6",
+                                "M5",
+                                "M3",
+                                "M1"
+                            ]
+                        );
+                    }
+                    ThreadSortOrder::SenderAsc => {
+                        assert_eq!(
+                            expected,
+                            vec![
+                                "M8",
+                                "MovedAaron",
+                                "M4",
+                                "M2",
+                                "M9",
+                                "M3",
+                                "M5",
+                                "M7",
+                                "M6",
+                                "M1"
+                            ]
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+
+                // Test page sizes covering:
+                // - page 1 inside bucket 1 (limit=2)
+                // - page 1 ending on exact bucket 1 boundary (limit=4)
+                // - page 1 spanning bucket 1 -> bucket 0 boundary (limit=6)
+                for page_size in [2u32, 3, 4, 6] {
+                    let mut paged_threads = Vec::new();
+                    let mut cursor: Option<String> = None;
+                    let mut steps = 0;
+                    loop {
+                        steps += 1;
+                        assert!(steps <= 10, "list_threads pagination did not terminate");
+                        let page = store
+                            .list_threads_with_grouping(
+                                scope,
+                                &filter,
+                                None,
+                                cursor.as_deref(),
+                                page_size,
+                                group_by_thread,
+                            )
+                            .unwrap();
+                        if let Some(ref next) = page.next_cursor {
+                            let prefix = match sort_order {
+                                ThreadSortOrder::UnreadFirst => "u:",
+                                ThreadSortOrder::StarredFirst => "s:",
+                                ThreadSortOrder::SenderAsc => "a:",
+                                _ => unreachable!(),
+                            };
+                            assert!(
+                                next.starts_with(prefix),
+                                "unexpected cursor format {next} for {sort_order:?}"
+                            );
+                        }
+                        paged_threads.extend(
+                            page.threads
+                                .iter()
+                                .map(|t| t.latest.subject.clone().unwrap()),
+                        );
+                        match page.next_cursor {
+                            Some(next) => cursor = Some(next),
+                            None => break,
+                        }
+                    }
+                    assert_eq!(
+                        paged_threads, expected,
+                        "list_threads pagination mismatch: scope={scope:?}, grouped={group_by_thread}, sort={sort_order:?}, page_size={page_size}"
+                    );
+
+                    // Also verify list_inbox_items_with_grouping across identical page sizes.
+                    let mut paged_items = Vec::new();
+                    let mut item_cursor: Option<String> = None;
+                    let mut item_steps = 0;
+                    loop {
+                        item_steps += 1;
+                        assert!(
+                            item_steps <= 10,
+                            "list_inbox_items pagination did not terminate"
+                        );
+                        let page = store
+                            .list_inbox_items_with_grouping(
+                                scope,
+                                &filter,
+                                None,
+                                item_cursor.as_deref(),
+                                page_size,
+                                &config,
+                                group_by_thread,
+                            )
+                            .unwrap();
+                        for item in page.items {
+                            match item {
+                                InboxListItem::SingleThread { thread } => {
+                                    paged_items.push(thread.latest.subject.clone().unwrap());
+                                }
+                                InboxListItem::BurstBundle { .. } => {
+                                    panic!("burst bundling must be disabled for {sort_order:?}");
+                                }
+                            }
+                        }
+                        match page.next_cursor {
+                            Some(next) => item_cursor = Some(next),
+                            None => break,
+                        }
+                    }
+                    assert_eq!(
+                        paged_items, expected,
+                        "list_inbox_items pagination mismatch: scope={scope:?}, grouped={group_by_thread}, sort={sort_order:?}, page_size={page_size}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Verify EXPLAIN QUERY PLAN has zero USE TEMP B-TREE FOR ORDER BY for all three sort modes
+    // across threaded/unthreaded, Unified/Mailbox, and first-page/cursor-page queries.
+    let conn = store.read();
+    for scope in scopes {
+        for group_by_thread in [true, false] {
+            for sort_order in orders {
+                let filter = ThreadFilter {
+                    sort_order,
+                    ..Default::default()
+                };
+                let cursors: Vec<Option<&str>> = match sort_order {
+                    ThreadSortOrder::UnreadFirst => {
+                        vec![None, Some("u:1:5000:5"), Some("u:0:5000:5")]
+                    }
+                    ThreadSortOrder::StarredFirst => {
+                        vec![None, Some("s:1:5000:5"), Some("s:0:5000:5")]
+                    }
+                    ThreadSortOrder::SenderAsc => vec![None, Some("a:3000:4:alice")],
+                    _ => unreachable!(),
+                };
+                for cursor in cursors {
+                    let phase_queries = list_threads_phase_queries_with_grouping(
+                        scope,
+                        &filter,
+                        None,
+                        cursor,
+                        50,
+                        group_by_thread,
+                    );
+                    assert!(!phase_queries.is_empty());
+                    for (phase_idx, (sql, values)) in phase_queries.into_iter().enumerate() {
+                        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+                        let plan: Vec<String> = stmt
+                            .query_map(params_from_iter(values.iter()), |row| {
+                                row.get::<_, String>(3)
+                            })
+                            .unwrap()
+                            .map(|r| r.unwrap())
+                            .collect();
+                        let joined = plan.join(" | ");
+                        assert!(
+                            !joined.contains("USE TEMP B-TREE FOR ORDER BY"),
+                            "unexpected temp B-tree for scope={scope:?}, grouped={group_by_thread}, sort={sort_order:?}, cursor={cursor:?}, phase={phase_idx}: {joined}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_sort_orders_50k_unified_and_mailbox() {
+    let (store, _dir) = crate::test_support::store();
+    for acc in ["alice", "bob"] {
+        store
+            .insert_account(&crate::test_support::account(acc))
+            .unwrap();
+        store
+            .replace_mailboxes(
+                acc,
+                &[RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                }],
+            )
+            .unwrap();
+    }
+    let alice_inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_inbox = store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // Seed 50,000 emails (25,000 per account) in a single transaction for fast setup.
+    let total = 50_000i64;
+    store
+        .write_tx(|tx| {
+            let mut ins_thread = tx
+                .transaction
+                .prepare("INSERT INTO thread (id, account_id, root) VALUES (?1, ?2, ?3)")
+                .storage()?;
+            let mut ins_email = tx
+                .transaction
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, is_flagged)
+                     VALUES (?1, ?2, ?1, ?3, ?4, ?5, '[]', '[]', '[]', ?6, ?7, ?8)",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .transaction
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft, is_pinned, effective_ts, unified, is_muted, is_snoozed, pinned_at, sender_sort_key)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, ?6, 1, 0, 0, NULL, ?7)",
+                )
+                .storage()?;
+            let mut ins_mt = tx
+                .transaction
+                .prepare(
+                    "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, mailbox_role, latest_email_id, last_received_at, message_count, unread_count, is_flagged, is_pinned, is_muted, has_attachment, category, sender_sort_key)
+                     VALUES (?1, ?2, ?3, 1, 'inbox', ?2, ?4, 1, ?5, ?6, 0, 0, 0, 0, ?7)",
+                )
+                .storage()?;
+
+            for i in 1..=total {
+                let (acc, mb) = if i % 2 == 0 {
+                    ("alice", alice_inbox)
+                } else {
+                    ("bob", bob_inbox)
+                };
+                let sender_idx = (i * 37) % 500;
+                let sender_name = format!("Sender {:03}", sender_idx);
+                let sender_key = format!("sender {:03}", sender_idx);
+                let from_json =
+                    format!(r#"[{{"name":"{sender_name}","email":"s{sender_idx}@example.com"}}]"#);
+                let ts = 1_700_000_000_000i64 + i * 1_000;
+                let is_seen = i64::from(i % 20 != 0); // 5% unread (2,500)
+                let is_flagged = i64::from(i % 50 == 0); // 2% starred (1,000)
+                let unread_count = 1 - is_seen;
+                let root = format!("root-{i}@bench");
+                let subject = format!("Bench subject {i}");
+
+                ins_thread.execute(params![i, acc, root]).storage()?;
+                ins_email
+                    .execute(params![i, acc, root, subject, from_json, ts, is_seen, is_flagged])
+                    .storage()?;
+                ins_em
+                    .execute(params![mb, i, i, is_seen, is_flagged, ts, sender_key])
+                    .storage()?;
+                ins_mt
+                    .execute(params![mb, i, acc, ts, unread_count, is_flagged, sender_key])
+                    .storage()?;
+            }
+            tx.transaction.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Verify EXPLAIN QUERY PLAN on 50k analyzed DB has zero temp B-tree for all sort orders.
+    {
+        let conn = store.read();
+        for scope in [ThreadScope::Unified, ThreadScope::Mailbox(alice_inbox)] {
+            for group_by_thread in [true, false] {
+                for sort_order in [
+                    ThreadSortOrder::UnreadFirst,
+                    ThreadSortOrder::StarredFirst,
+                    ThreadSortOrder::SenderAsc,
+                ] {
+                    let filter = ThreadFilter {
+                        sort_order,
+                        ..Default::default()
+                    };
+                    let phase_queries = list_threads_phase_queries_with_grouping(
+                        scope,
+                        &filter,
+                        None,
+                        None,
+                        50,
+                        group_by_thread,
+                    );
+                    for (phase_idx, (sql, values)) in phase_queries.into_iter().enumerate() {
+                        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+                        let plan: Vec<String> = stmt
+                            .query_map(params_from_iter(values.iter()), |row| {
+                                row.get::<_, String>(3)
+                            })
+                            .unwrap()
+                            .map(|r| r.unwrap())
+                            .collect();
+                        let joined = plan.join(" | ");
+                        println!(
+                            "EQP scope={scope:?} grouped={group_by_thread} sort={sort_order:?} phase={phase_idx}: {joined}"
+                        );
+                        assert!(
+                            !joined.contains("USE TEMP B-TREE FOR ORDER BY"),
+                            "50k analyzed DB produced temp B-tree: {joined}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let orders = [
+        ThreadSortOrder::NewestFirst,
+        ThreadSortOrder::UnreadFirst,
+        ThreadSortOrder::StarredFirst,
+        ThreadSortOrder::SenderAsc,
+    ];
+    for group_by_thread in [true, false] {
+        for sort_order in orders {
+            let filter = ThreadFilter {
+                sort_order,
+                ..Default::default()
+            };
+            // Warmup
+            for _ in 0..3 {
+                let page = store
+                    .list_threads_with_grouping(
+                        ThreadScope::Unified,
+                        &filter,
+                        None,
+                        None,
+                        50,
+                        group_by_thread,
+                    )
+                    .unwrap();
+                assert_eq!(page.threads.len(), 50);
+            }
+            let mut samples_us = Vec::with_capacity(25);
+            for _ in 0..25 {
+                let start = std::time::Instant::now();
+                let page = store
+                    .list_threads_with_grouping(
+                        ThreadScope::Unified,
+                        &filter,
+                        None,
+                        None,
+                        50,
+                        group_by_thread,
+                    )
+                    .unwrap();
+                assert_eq!(page.threads.len(), 50);
+                samples_us.push(start.elapsed().as_micros());
+            }
+            samples_us.sort_unstable();
+            let p50_ms = samples_us[samples_us.len() / 2] as f64 / 1000.0;
+            let p95_ms = samples_us[(samples_us.len() * 95) / 100] as f64 / 1000.0;
+            println!(
+                "BENCH 50k Unified grouped={group_by_thread:<5} sort={sort_order:?}: p50={p50_ms:.3} ms, p95={p95_ms:.3} ms"
+            );
+        }
+    }
+}
