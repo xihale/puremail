@@ -82,7 +82,7 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
            SELECT em.mailbox_id, e.thread_id, e.account_id, COALESCE(m.role = 'inbox', 0) AS unified,
              m.role AS mailbox_role,
              e.id, e.received_at, em.is_seen, em.is_flagged, em.is_pinned, t.is_muted, e.has_attachment, e.category,
-             e.bypass_signals, em.is_answered, r.remind_at, r.surfaced_at, r.kind AS reminder_kind,
+             e.bypass_signals, em.is_answered, em.sender_sort_key, r.remind_at, r.surfaced_at, r.kind AS reminder_kind,
              ROW_NUMBER() OVER (PARTITION BY em.mailbox_id, e.thread_id ORDER BY e.received_at DESC, e.id DESC) AS rn
            FROM email e
            JOIN thread t ON t.id = e.thread_id
@@ -93,7 +93,8 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
          )
          INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, mailbox_role, latest_email_id,
            last_received_at, message_count, unread_count, is_flagged, is_pinned, pinned_at,
-           is_muted, has_attachment, category, remind_at, reminded, reminder_kind, bypass_signals)
+           is_muted, has_attachment, category, remind_at, reminded, reminder_kind, bypass_signals,
+           sender_sort_key)
          SELECT e.mailbox_id, e.thread_id, e.account_id, e.unified, e.mailbox_role,
            MAX(CASE WHEN e.rn = 1 THEN e.id END),
            max(MAX(e.received_at), COALESCE(MAX(CASE WHEN e.surfaced_at IS NOT NULL THEN e.remind_at END), 0)),
@@ -112,7 +113,8 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
            | (CASE WHEN SUM((e.bypass_signals & 2) != 0) > 0 THEN 2 ELSE 0 END)
            | (CASE WHEN SUM((e.bypass_signals & 4) != 0) > 0 THEN 4 ELSE 0 END)
            | (CASE WHEN SUM((e.bypass_signals & 8) != 0) > 0 THEN 8 ELSE 0 END)
-           | (CASE WHEN SUM(e.is_flagged) > 0 OR SUM(e.is_answered) > 0 THEN 16 ELSE 0 END)
+           | (CASE WHEN SUM(e.is_flagged) > 0 OR SUM(e.is_answered) > 0 THEN 16 ELSE 0 END),
+           COALESCE(MAX(CASE WHEN e.rn = 1 THEN e.sender_sort_key END), '')
          FROM thread_messages e
          GROUP BY e.mailbox_id, e.thread_id
          ON CONFLICT (mailbox_id, thread_id) DO UPDATE SET
@@ -134,7 +136,8 @@ fn refresh_thread_upsert_sql(id_list: &str, now_param_idx: usize) -> String {
            remind_at = excluded.remind_at,
            reminded = excluded.reminded,
            reminder_kind = excluded.reminder_kind,
-           bypass_signals = excluded.bypass_signals"
+           bypass_signals = excluded.bypass_signals,
+           sender_sort_key = excluded.sender_sort_key"
     )
 }
 
@@ -180,6 +183,7 @@ fn project_surfaced_follow_ups_to_inbox(
             "WITH thread_emails AS (
                SELECT e.thread_id, e.account_id, e.id, e.received_at, e.is_seen, e.is_flagged,
                  t.is_muted, e.has_attachment, e.category, e.bypass_signals, e.is_answered,
+                 e.from_json,
                  ROW_NUMBER() OVER (ORDER BY e.received_at DESC, e.id DESC) AS rn
                FROM email e
                JOIN thread t ON t.id = e.thread_id
@@ -192,7 +196,7 @@ fn project_surfaced_follow_ups_to_inbox(
              )
              INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, mailbox_role, latest_email_id,
                last_received_at, message_count, unread_count, is_flagged, is_muted, has_attachment, category,
-               remind_at, reminded, reminder_kind, bypass_signals)
+               remind_at, reminded, reminder_kind, bypass_signals, sender_sort_key)
              SELECT ?1, e.thread_id, e.account_id, 1, 'inbox',
                MAX(CASE WHEN e.rn = 1 THEN e.id END),
                max(MAX(e.received_at), ?3),
@@ -205,7 +209,8 @@ fn project_surfaced_follow_ups_to_inbox(
                | (CASE WHEN SUM((e.bypass_signals & 2) != 0) > 0 THEN 2 ELSE 0 END)
                | (CASE WHEN SUM((e.bypass_signals & 4) != 0) > 0 THEN 4 ELSE 0 END)
                | (CASE WHEN SUM((e.bypass_signals & 8) != 0) > 0 THEN 8 ELSE 0 END)
-               | (CASE WHEN SUM(e.is_flagged) > 0 OR SUM(e.is_answered) > 0 THEN 16 ELSE 0 END)
+               | (CASE WHEN SUM(e.is_flagged) > 0 OR SUM(e.is_answered) > 0 THEN 16 ELSE 0 END),
+               COALESCE(MAX(CASE WHEN e.rn = 1 THEN {SENDER_SORT_EXPR} END), '')
              FROM thread_emails e
              GROUP BY e.thread_id"
         );
@@ -272,7 +277,7 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
     Ok(())
 }
 
-const SENDER_SORT_EXPR: &str = "lower(COALESCE(NULLIF(trim(json_extract(e.from_json, '$[0].name')), ''), NULLIF(trim(json_extract(e.from_json, '$[0].email')), ''), ''))";
+pub(crate) const SENDER_SORT_EXPR: &str = "lower(COALESCE(NULLIF(trim(json_extract(e.from_json, '$[0].name')), ''), NULLIF(trim(json_extract(e.from_json, '$[0].email')), ''), ''))";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CursorPos {
@@ -628,7 +633,11 @@ enum QueryGrouping {
 
 struct GroupingDescriptor {
     unread: &'static str,
+    unread_fallback: &'static str,
     flagged: &'static str,
+    flagged_priority: &'static str,
+    flagged_fallback: &'static str,
+    sender_sort_key: &'static str,
     account_id: &'static str,
     pinned: &'static str,
     has_attachment: &'static str,
@@ -652,7 +661,11 @@ struct GroupingDescriptor {
 impl QueryGrouping {
     const THREADED: GroupingDescriptor = GroupingDescriptor {
         unread: "mt.unread_count > 0",
+        unread_fallback: "mt.unread_count = 0",
         flagged: "mt.is_flagged",
+        flagged_priority: "mt.is_flagged = 1",
+        flagged_fallback: "mt.is_flagged = 0",
+        sender_sort_key: "mt.sender_sort_key",
         account_id: "mt.account_id",
         pinned: "mt.is_pinned",
         has_attachment: "mt.has_attachment",
@@ -676,7 +689,11 @@ impl QueryGrouping {
 
     const UNTHREADED: GroupingDescriptor = GroupingDescriptor {
         unread: "em.is_seen = 0",
+        unread_fallback: "em.is_seen != 0",
         flagged: "em.is_flagged != 0",
+        flagged_priority: "em.is_flagged = 1",
+        flagged_fallback: "em.is_flagged = 0",
+        sender_sort_key: "em.sender_sort_key",
         account_id: "e.account_id",
         pinned: "em.is_pinned != 0",
         has_attachment: "e.has_attachment != 0",
@@ -835,8 +852,8 @@ fn cursor_and_order(
                     let p_sender = values.len() + 1;
                     values.push(Box::new(sender.clone()));
                     format!(
-                        "({SENDER_SORT_EXPR} > ?{p_sender} OR ({SENDER_SORT_EXPR} = ?{p_sender} AND {}))",
-                        d.cursor_ts_lt
+                        "({0} >= ?{p_sender} AND ({0} > ?{p_sender} OR ({0} = ?{p_sender} AND {1})))",
+                        d.sender_sort_key, d.cursor_ts_lt
                     )
                 }
                 _ => "1".to_owned(),
@@ -844,12 +861,84 @@ fn cursor_and_order(
             (
                 cursor_clause,
                 format!(
-                    "ORDER BY {SENDER_SORT_EXPR} ASC, {} DESC, {} DESC",
-                    d.since_ts, d.sort_row_id
+                    "ORDER BY {} ASC, {} DESC, {} DESC",
+                    d.sender_sort_key, d.since_ts, d.sort_row_id
                 ),
             )
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BucketFilter {
+    None,
+    UnreadPriority,
+    UnreadFallback,
+    StarredPriority,
+    StarredFallback,
+}
+
+impl BucketFilter {
+    fn predicate_sql(self, d: &GroupingDescriptor) -> String {
+        match self {
+            Self::None => String::new(),
+            Self::UnreadPriority => format!("\n               AND {}", d.unread),
+            Self::UnreadFallback => format!("\n               AND {}", d.unread_fallback),
+            Self::StarredPriority => format!("\n               AND {}", d.flagged_priority),
+            Self::StarredFallback => format!("\n               AND {}", d.flagged_fallback),
+        }
+    }
+}
+
+fn bucket_phases(
+    scope: ThreadScope,
+    sort_order: ThreadSortOrder,
+    cursor_pos: &CursorPos,
+) -> Option<Vec<(BucketFilter, CursorPos)>> {
+    if scope == ThreadScope::Snoozed {
+        return None;
+    }
+    let (priority, fallback) = match sort_order {
+        ThreadSortOrder::UnreadFirst => {
+            (BucketFilter::UnreadPriority, BucketFilter::UnreadFallback)
+        }
+        ThreadSortOrder::StarredFirst => {
+            (BucketFilter::StarredPriority, BucketFilter::StarredFallback)
+        }
+        ThreadSortOrder::NewestFirst
+        | ThreadSortOrder::OldestFirst
+        | ThreadSortOrder::SenderAsc => return None,
+    };
+    let phases = match cursor_pos {
+        CursorPos::FlaggedBucket { bucket, ts, row_id } => {
+            if *bucket > 1 {
+                vec![(priority, CursorPos::None), (fallback, CursorPos::None)]
+            } else if *bucket == 1 {
+                vec![
+                    (
+                        priority,
+                        CursorPos::Timestamp {
+                            ts: *ts,
+                            row_id: *row_id,
+                        },
+                    ),
+                    (fallback, CursorPos::None),
+                ]
+            } else if *bucket == 0 {
+                vec![(
+                    fallback,
+                    CursorPos::Timestamp {
+                        ts: *ts,
+                        row_id: *row_id,
+                    },
+                )]
+            } else {
+                Vec::new()
+            }
+        }
+        _ => vec![(priority, CursorPos::None), (fallback, CursorPos::None)],
+    };
+    Some(phases)
 }
 
 fn bound_list<T: ToSql + Clone + 'static>(items: &[T], values: &mut Vec<Box<dyn ToSql>>) -> String {
@@ -966,6 +1055,7 @@ fn unthreaded_scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_list_query(
     grouping: QueryGrouping,
     scope: ThreadScope,
@@ -973,10 +1063,15 @@ fn build_list_query(
     category: Option<Category>,
     cursor_pos: &CursorPos,
     limit: u32,
+    bucket_filter: BucketFilter,
     extra_columns: &[&str],
 ) -> (String, Vec<Box<dyn ToSql>>) {
     let d = grouping.descriptor();
-    let sort_order = effective_sort_order(scope, filter);
+    let sort_order = if bucket_filter != BucketFilter::None {
+        ThreadSortOrder::NewestFirst
+    } else {
+        effective_sort_order(scope, filter)
+    };
     let (scope_filter, scope_value) = grouping.scope_predicate(scope);
     let (cursor_ts, cursor_row_id) = cursor_pos.ts_and_row_id();
     let mut values: Vec<Box<dyn ToSql>> = vec![
@@ -994,6 +1089,7 @@ fn build_list_query(
         None => String::new(),
     };
     let filter_sql = build_filter_sql(grouping, filter, &mut values);
+    let bucket_sql = bucket_filter.predicate_sql(d);
     let (cursor_clause, order_clause) =
         cursor_and_order(grouping, scope, sort_order, cursor_pos, &mut values);
     let pinned_exclusion_sql =
@@ -1017,7 +1113,7 @@ fn build_list_query(
          FROM {from_table}{mailbox_join_sql}
          {joins}
          WHERE {scope_filter}
-           AND {filter_sql}{category_sql}{pinned_exclusion_sql}
+           AND {filter_sql}{category_sql}{bucket_sql}{pinned_exclusion_sql}
            AND {cursor_clause}
          {order_clause}
          LIMIT ?4",
@@ -1040,6 +1136,7 @@ fn list_threads_query(
     list_threads_query_with_grouping(scope, filter, category, cursor, limit, true)
 }
 
+#[cfg(test)]
 fn list_threads_query_with_grouping(
     scope: ThreadScope,
     filter: &ThreadFilter,
@@ -1057,8 +1154,51 @@ fn list_threads_query_with_grouping(
         category,
         &cursor_pos,
         limit,
+        BucketFilter::None,
         &[],
     )
+}
+
+#[cfg(test)]
+fn list_threads_phase_queries_with_grouping(
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor: Option<&str>,
+    limit: u32,
+    group_by_thread: bool,
+) -> Vec<(String, Vec<Box<dyn ToSql>>)> {
+    let grouping = QueryGrouping::from_grouped(group_by_thread);
+    let sort_order = effective_sort_order(scope, filter);
+    let cursor_pos = parse_cursor(scope, sort_order, cursor);
+    if let Some(phases) = bucket_phases(scope, sort_order, &cursor_pos) {
+        phases
+            .into_iter()
+            .map(|(bucket_filter, phase_cursor)| {
+                build_list_query(
+                    grouping,
+                    scope,
+                    filter,
+                    category,
+                    &phase_cursor,
+                    limit,
+                    bucket_filter,
+                    &[],
+                )
+            })
+            .collect()
+    } else {
+        vec![build_list_query(
+            grouping,
+            scope,
+            filter,
+            category,
+            &cursor_pos,
+            limit,
+            BucketFilter::None,
+            &[],
+        )]
+    }
 }
 
 fn unread_categories_query(
@@ -1133,6 +1273,7 @@ fn list_inbox_items_query_from_pos(
     list_inbox_items_query_from_pos_with_grouping(scope, filter, category, cursor_pos, limit, true)
 }
 
+#[cfg(test)]
 fn list_inbox_items_query_from_pos_with_grouping(
     scope: ThreadScope,
     filter: &ThreadFilter,
@@ -1148,6 +1289,7 @@ fn list_inbox_items_query_from_pos_with_grouping(
         category,
         cursor_pos,
         limit,
+        BucketFilter::None,
         &["COALESCE(e.signals, 0)", "e.list_id"],
     )
 }
@@ -1245,37 +1387,77 @@ impl Store {
         limit: u32,
         group_by_thread: bool,
     ) -> Result<ThreadPage> {
+        if limit == 0 {
+            return Ok(ThreadPage {
+                threads: Vec::new(),
+                next_cursor: None,
+            });
+        }
         let sort_order = effective_sort_order(scope, filter);
-        let (sql, values) = list_threads_query_with_grouping(
-            scope,
-            filter,
-            category,
-            cursor,
-            limit,
-            group_by_thread,
-        );
+        let grouping = QueryGrouping::from_grouped(group_by_thread);
+        let cursor_pos = parse_cursor(scope, sort_order, cursor);
         let connection = self.read();
         let mut last_position = None;
-        let mut threads: Vec<ThreadSummary> =
+        let mut threads: Vec<ThreadSummary> = Vec::new();
+        let run_phase = |bucket_filter: BucketFilter,
+                         phase_cursor: &CursorPos,
+                         phase_limit: u32,
+                         threads: &mut Vec<ThreadSummary>,
+                         last_position: &mut Option<CursorPos>|
+         -> Result<()> {
+            let (sql, values) = build_list_query(
+                grouping,
+                scope,
+                filter,
+                category,
+                phase_cursor,
+                phase_limit,
+                bucket_filter,
+                &[],
+            );
             with_filtered_statement(&connection, filter, &sql, |statement| {
-                statement
+                let rows = statement
                     .query_map(params_from_iter(values.iter()), |row| {
                         let row_id: i64 = row.get(0)?;
                         let thread = thread_summary_from_row(row, 1, 16)?;
-                        last_position =
-                            Some(cursor_pos_for_thread(scope, sort_order, &thread, row_id));
-                        Ok(thread)
+                        let pos = cursor_pos_for_thread(scope, sort_order, &thread, row_id);
+                        Ok((pos, thread))
                     })
-                    .storage()?
-                    .collect::<rusqlite::Result<_>>()
-                    .storage()
-            })?;
+                    .storage()?;
+                for row in rows {
+                    let (pos, thread) = row.storage()?;
+                    *last_position = Some(pos);
+                    threads.push(thread);
+                }
+                Ok(())
+            })
+        };
 
-        hydrate_attachments(
-            &connection,
-            QueryGrouping::from_grouped(group_by_thread),
-            &mut threads,
-        )?;
+        if let Some(phases) = bucket_phases(scope, sort_order, &cursor_pos) {
+            for (bucket_filter, phase_cursor) in phases {
+                let remaining = limit.saturating_sub(threads.len() as u32);
+                if remaining == 0 {
+                    break;
+                }
+                run_phase(
+                    bucket_filter,
+                    &phase_cursor,
+                    remaining,
+                    &mut threads,
+                    &mut last_position,
+                )?;
+            }
+        } else {
+            run_phase(
+                BucketFilter::None,
+                &cursor_pos,
+                limit,
+                &mut threads,
+                &mut last_position,
+            )?;
+        }
+
+        hydrate_attachments(&connection, grouping, &mut threads)?;
 
         let next_cursor = (threads.len() as u32 == limit)
             .then_some(last_position.as_ref())
@@ -1579,37 +1761,63 @@ impl Store {
         }
 
         let sort_order = effective_sort_order(scope, filter);
+        let grouping = QueryGrouping::from_grouped(group_by_thread);
         let query_inbox_entries = |connection: &rusqlite::Connection,
                                    cursor_pos: &CursorPos,
                                    fetch_limit: u32|
          -> Result<Vec<RawBurstEntry>> {
-            let (sql, values) = list_inbox_items_query_from_pos_with_grouping(
-                scope,
-                filter,
-                category,
-                cursor_pos,
-                fetch_limit,
-                group_by_thread,
-            );
-            with_filtered_statement(connection, filter, &sql, |statement| {
-                statement
-                    .query_map(params_from_iter(values.iter()), |row| {
-                        let row_id: i64 = row.get(0)?;
-                        let signals_bits: i64 = row.get(16)?;
-                        let list_id: Option<String> = row.get(17)?;
-                        let thread = thread_summary_from_row(row, 1, 18)?;
-                        let cursor_pos = cursor_pos_for_thread(scope, sort_order, &thread, row_id);
-                        Ok(RawBurstEntry {
-                            cursor_pos,
-                            thread,
-                            signals: SendingSignals::from_bits(signals_bits),
-                            list_id,
+            let mut entries = Vec::new();
+            let run_phase = |bucket_filter: BucketFilter,
+                             phase_cursor: &CursorPos,
+                             phase_limit: u32,
+                             entries: &mut Vec<RawBurstEntry>|
+             -> Result<()> {
+                let (sql, values) = build_list_query(
+                    grouping,
+                    scope,
+                    filter,
+                    category,
+                    phase_cursor,
+                    phase_limit,
+                    bucket_filter,
+                    &["COALESCE(e.signals, 0)", "e.list_id"],
+                );
+                with_filtered_statement(connection, filter, &sql, |statement| {
+                    let rows = statement
+                        .query_map(params_from_iter(values.iter()), |row| {
+                            let row_id: i64 = row.get(0)?;
+                            let signals_bits: i64 = row.get(16)?;
+                            let list_id: Option<String> = row.get(17)?;
+                            let thread = thread_summary_from_row(row, 1, 18)?;
+                            let cursor_pos =
+                                cursor_pos_for_thread(scope, sort_order, &thread, row_id);
+                            Ok(RawBurstEntry {
+                                cursor_pos,
+                                thread,
+                                signals: SendingSignals::from_bits(signals_bits),
+                                list_id,
+                            })
                         })
-                    })
-                    .storage()?
-                    .collect::<rusqlite::Result<_>>()
-                    .storage()
-            })
+                        .storage()?;
+                    for row in rows {
+                        entries.push(row.storage()?);
+                    }
+                    Ok(())
+                })
+            };
+
+            if let Some(phases) = bucket_phases(scope, sort_order, cursor_pos) {
+                for (bucket_filter, phase_cursor) in phases {
+                    let remaining = fetch_limit.saturating_sub(entries.len() as u32);
+                    if remaining == 0 {
+                        break;
+                    }
+                    run_phase(bucket_filter, &phase_cursor, remaining, &mut entries)?;
+                }
+            } else {
+                run_phase(BucketFilter::None, cursor_pos, fetch_limit, &mut entries)?;
+            }
+            Ok(entries)
         };
 
         let connection = self.read();
