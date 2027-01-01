@@ -51,26 +51,28 @@ type syncAccountsRequest struct {
 }
 
 const (
-	maxDevicesPerUser            = 20
-	deviceInactiveTTL            = 30 * 24 * time.Hour
-	deviceSuccessRefreshInterval = 24 * time.Hour
-	maxDeviceConsecutiveFailures = 20
-	deviceFailurePruneAge        = 7 * 24 * time.Hour
-	maxAccountsPerUser           = 20
-	defaultWakeupDebounce        = 2 * time.Second
-	defaultBootStaggerWindow     = 10 * time.Second
-	maxWakeupFanout              = 8
-	maxAccountIDLen              = 128
-	maxAccountEmailLen           = 320
-	maxAccountHostLen            = 255
-	maxAccountUserLen            = 320
-	maxRateLimitEntries          = 4096
-	rateLimitStaleTTL            = 5 * time.Minute
-	rateLimitStalePruneCap       = 4
-	defaultIPRatePerSec          = 10.0
-	defaultIPBurst               = 60.0
-	defaultUserRatePerSec        = 10.0
-	defaultUserBurst             = 40.0
+	maxDevicesPerUser             = 20
+	deviceInactiveTTL             = 30 * 24 * time.Hour
+	deviceSuccessRefreshInterval  = 24 * time.Hour
+	maxDeviceConsecutiveFailures  = 20
+	deviceFailurePruneAge         = 7 * 24 * time.Hour
+	maxAccountsPerUser            = 20
+	defaultWakeupDebounce         = 2 * time.Second
+	defaultBootStaggerWindow      = 10 * time.Second
+	defaultPersistCoalesceDelay   = 250 * time.Millisecond
+	defaultPersistCoalesceMaxWait = 1 * time.Second
+	maxWakeupFanout               = 8
+	maxAccountIDLen               = 128
+	maxAccountEmailLen            = 320
+	maxAccountHostLen             = 255
+	maxAccountUserLen             = 320
+	maxRateLimitEntries           = 4096
+	rateLimitStaleTTL             = 5 * time.Minute
+	rateLimitStalePruneCap        = 4
+	defaultIPRatePerSec           = 10.0
+	defaultIPBurst                = 60.0
+	defaultUserRatePerSec         = 10.0
+	defaultUserBurst              = 40.0
 )
 
 type tokenBucket struct {
@@ -228,19 +230,21 @@ type persistWaiter struct {
 }
 
 type relayServer struct {
-	authEntries           []authEntry // precomputed token byte slices for zero-alloc constant-time auth
-	allowUnauth           bool
-	store                 *store.EncryptedStore
-	saveState             func(store.PersistentState) error // optional test hook; defaults to store.Save
-	watchers              *imap.Manager
-	provider              relay.PushProvider
-	rootCtx               context.Context
-	wakeupDebounce        time.Duration
-	bootStaggerWindow     time.Duration
-	randFloat64           func() float64 // optional [0.0, 1.0) source for deterministic tests
-	ipLimiter             *keyRateLimiter
-	userLimiter           *keyRateLimiter
-	wakeupDebounceTracker *wakeupDebounceTracker
+	authEntries            []authEntry // precomputed token byte slices for zero-alloc constant-time auth
+	allowUnauth            bool
+	store                  *store.EncryptedStore
+	saveState              func(store.PersistentState) error // optional test hook; defaults to store.Save
+	watchers               *imap.Manager
+	provider               relay.PushProvider
+	rootCtx                context.Context
+	wakeupDebounce         time.Duration
+	bootStaggerWindow      time.Duration
+	persistCoalesceDelay   time.Duration
+	persistCoalesceMaxWait time.Duration
+	randFloat64            func() float64 // optional [0.0, 1.0) source for deterministic tests
+	ipLimiter              *keyRateLimiter
+	userLimiter            *keyRateLimiter
+	wakeupDebounceTracker  *wakeupDebounceTracker
 
 	mu       sync.RWMutex
 	users    map[string]store.UserState
@@ -251,9 +255,13 @@ type relayServer struct {
 
 	persistStateMu   sync.Mutex
 	persistIdleCond  *sync.Cond
+	persistWakeCh    chan struct{}
 	dirtySeq         uint64
 	persistedSeq     uint64
 	persisterRunning bool
+	persistDraining  int
+	asyncDirtySince  time.Time
+	asyncLastDirtyAt time.Time
 	persistWaiters   []persistWaiter
 }
 
@@ -369,17 +377,19 @@ func newRelayServer(
 		})
 	}
 	return &relayServer{
-		authEntries:           authEntries,
-		store:                 encStore,
-		watchers:              watchers,
-		provider:              provider,
-		rootCtx:               rootCtx,
-		wakeupDebounce:        defaultWakeupDebounce,
-		bootStaggerWindow:     defaultBootStaggerWindow,
-		ipLimiter:             newKeyRateLimiter(defaultIPRatePerSec, defaultIPBurst),
-		userLimiter:           newKeyRateLimiter(defaultUserRatePerSec, defaultUserBurst),
-		wakeupDebounceTracker: newWakeupDebounceTracker(),
-		users:                 make(map[string]store.UserState),
+		authEntries:            authEntries,
+		store:                  encStore,
+		watchers:               watchers,
+		provider:               provider,
+		rootCtx:                rootCtx,
+		wakeupDebounce:         defaultWakeupDebounce,
+		bootStaggerWindow:      defaultBootStaggerWindow,
+		persistCoalesceDelay:   defaultPersistCoalesceDelay,
+		persistCoalesceMaxWait: defaultPersistCoalesceMaxWait,
+		ipLimiter:              newKeyRateLimiter(defaultIPRatePerSec, defaultIPBurst),
+		userLimiter:            newKeyRateLimiter(defaultUserRatePerSec, defaultUserBurst),
+		wakeupDebounceTracker:  newWakeupDebounceTracker(),
+		users:                  make(map[string]store.UserState),
 	}
 }
 
@@ -1186,15 +1196,60 @@ func (s *relayServer) ensurePersistCondLocked() {
 	}
 }
 
+func (s *relayServer) ensurePersistWakeChLocked() chan struct{} {
+	if s.persistWakeCh == nil {
+		s.persistWakeCh = make(chan struct{}, 1)
+	}
+	return s.persistWakeCh
+}
+
+func (s *relayServer) signalPersistWakeLocked() {
+	ch := s.ensurePersistWakeChLocked()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func (s *relayServer) asyncCoalesceDeadlineLocked() (time.Time, bool) {
+	if s.persistDraining > 0 || len(s.persistWaiters) > 0 {
+		return time.Time{}, false
+	}
+	delay := s.persistCoalesceDelay
+	if delay <= 0 {
+		return time.Time{}, false
+	}
+	if s.asyncDirtySince.IsZero() || s.asyncLastDirtyAt.IsZero() {
+		return time.Time{}, false
+	}
+	deadline := s.asyncLastDirtyAt.Add(delay)
+	if maxWait := s.persistCoalesceMaxWait; maxWait > 0 {
+		if maxDeadline := s.asyncDirtySince.Add(maxWait); maxDeadline.Before(deadline) {
+			deadline = maxDeadline
+		}
+	}
+	return deadline, true
+}
+
 func (s *relayServer) markDirtyAsync(seq uint64) {
 	if !s.persistEnabled() {
 		return
 	}
+	now := time.Now()
 	s.persistStateMu.Lock()
+	if seq <= s.persistedSeq {
+		s.persistStateMu.Unlock()
+		return
+	}
 	if seq > s.dirtySeq {
 		s.dirtySeq = seq
 	}
-	if !s.persisterRunning && s.dirtySeq > s.persistedSeq {
+	if s.asyncDirtySince.IsZero() {
+		s.asyncDirtySince = now
+	}
+	s.asyncLastDirtyAt = now
+	s.signalPersistWakeLocked()
+	if !s.persisterRunning {
 		s.persisterRunning = true
 		go s.runPersistLoop()
 	}
@@ -1218,6 +1273,7 @@ func (s *relayServer) persistSync(seq uint64) error {
 		targetSeq: seq,
 		done:      done,
 	})
+	s.signalPersistWakeLocked()
 	if !s.persisterRunning {
 		s.persisterRunning = true
 		go s.runPersistLoop()
@@ -1227,16 +1283,55 @@ func (s *relayServer) persistSync(seq uint64) error {
 }
 
 func (s *relayServer) runPersistLoop() {
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+
 	for {
 		s.persistStateMu.Lock()
-		if s.dirtySeq <= s.persistedSeq {
-			s.persisterRunning = false
-			if s.persistIdleCond != nil {
-				s.persistIdleCond.Broadcast()
+		for {
+			if s.dirtySeq <= s.persistedSeq {
+				s.asyncDirtySince = time.Time{}
+				s.asyncLastDirtyAt = time.Time{}
+				s.persisterRunning = false
+				if s.persistIdleCond != nil {
+					s.persistIdleCond.Broadcast()
+				}
+				s.persistStateMu.Unlock()
+				return
+			}
+			deadline, shouldWait := s.asyncCoalesceDeadlineLocked()
+			if !shouldWait {
+				break
+			}
+			wait := time.Until(deadline)
+			if wait <= 0 {
+				break
+			}
+			wakeCh := s.ensurePersistWakeChLocked()
+			select {
+			case <-wakeCh:
+			default:
 			}
 			s.persistStateMu.Unlock()
-			return
+
+			if timer == nil {
+				timer = time.NewTimer(wait)
+			} else {
+				timer.Reset(wait)
+			}
+			select {
+			case <-timer.C:
+			case <-wakeCh:
+				timer.Stop()
+			}
+			s.persistStateMu.Lock()
 		}
+		s.asyncDirtySince = time.Time{}
+		s.asyncLastDirtyAt = time.Time{}
 		s.persistStateMu.Unlock()
 
 		s.mu.RLock()
@@ -1288,6 +1383,8 @@ func (s *relayServer) runPersistLoop() {
 func (s *relayServer) shutdownPersister() {
 	s.persistStateMu.Lock()
 	s.ensurePersistCondLocked()
+	s.persistDraining++
+	s.signalPersistWakeLocked()
 	if s.dirtySeq > s.persistedSeq && !s.persisterRunning && s.persistEnabled() {
 		s.persisterRunning = true
 		go s.runPersistLoop()
@@ -1295,6 +1392,7 @@ func (s *relayServer) shutdownPersister() {
 	for s.persisterRunning {
 		s.persistIdleCond.Wait()
 	}
+	s.persistDraining--
 	s.persistStateMu.Unlock()
 }
 
