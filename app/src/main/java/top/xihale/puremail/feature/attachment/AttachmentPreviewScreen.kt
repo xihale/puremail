@@ -99,6 +99,7 @@ import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ErrorState
+import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
@@ -143,6 +144,19 @@ internal fun readTextPreview(
     val text = if (totalRead > 0) String(buf, 0, totalRead) else ""
     return TextPreviewResult(text = text, isTruncated = isTruncated)
 }
+
+internal fun isSettledAttachmentPage(
+    settledPage: Int,
+    page: Int,
+): Boolean = settledPage == page
+
+internal fun shouldStartAttachmentExtraction(isActivePage: Boolean): Boolean = isActivePage
+
+internal fun shouldMountPdfPreview(
+    isPdf: Boolean,
+    hasFallback: Boolean,
+    isActivePage: Boolean,
+): Boolean = isPdf && !hasFallback && isActivePage
 
 private fun resolveEffectiveMimeType(
     filename: String,
@@ -461,7 +475,15 @@ fun AttachmentPreviewScreen(
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 val item = items[page]
-                val isActivePage = page == pagerState.currentPage
+                val isActivePage by
+                    remember(pagerState, page) {
+                        derivedStateOf {
+                            isSettledAttachmentPage(
+                                settledPage = pagerState.settledPage,
+                                page = page,
+                            )
+                        }
+                    }
                 AttachmentGalleryPage(
                     mailRepository = mailRepository,
                     item = item,
@@ -509,6 +531,7 @@ private fun AttachmentGalleryPage(
     var isLoading by remember(item.key) { mutableStateOf(cachedContent == null) }
     var errorMessage by remember(item.key) { mutableStateOf<String?>(null) }
     var retryAttempt by remember(item.key) { mutableIntStateOf(0) }
+    var lastLoadedRetryAttempt by remember(item.key) { mutableIntStateOf(0) }
 
     val isPdf = remember(item.filename, item.mimeType) { isPdfAttachment(item.filename, item.mimeType) }
     val effectiveMimeType =
@@ -516,12 +539,18 @@ private fun AttachmentGalleryPage(
             resolveEffectiveMimeType(item.filename, item.mimeType)
         }
 
-    LaunchedEffect(item.emailId, item.emlFilePath, item.attachmentIndex, retryAttempt) {
-        val existing = loadedContent ?: cachedContent
-        if (existing != null && retryAttempt == 0 && File(existing.savedPath).exists()) {
-            loadedContent = existing
-            isLoading = false
+    LaunchedEffect(item.emailId, item.emlFilePath, item.attachmentIndex, retryAttempt, isActivePage) {
+        if (!shouldStartAttachmentExtraction(isActivePage)) {
             return@LaunchedEffect
+        }
+        val existing = loadedContent ?: cachedContent
+        if (existing != null && retryAttempt == lastLoadedRetryAttempt) {
+            val fileExists = withContext(Dispatchers.IO) { File(existing.savedPath).exists() }
+            if (fileExists) {
+                loadedContent = existing
+                isLoading = false
+                return@LaunchedEffect
+            }
         }
         isLoading = true
         errorMessage = null
@@ -586,6 +615,7 @@ private fun AttachmentGalleryPage(
             )
         }.onSuccess { content ->
             loadedContent = content
+            lastLoadedRetryAttempt = retryAttempt
             onContentLoaded(content)
             isLoading = false
         }.onFailure { err ->
@@ -661,6 +691,7 @@ private fun AttachmentGalleryPage(
                         }
                     }
 
+                    val imageFile = remember(imagePath) { File(imagePath) }
                     Box(
                         modifier =
                             Modifier
@@ -723,7 +754,7 @@ private fun AttachmentGalleryPage(
                                 },
                     ) {
                         AsyncImage(
-                            model = File(imagePath),
+                            model = imageFile,
                             contentDescription = item.filename,
                             contentScale = ContentScale.Fit,
                             onError = {
@@ -808,13 +839,28 @@ private fun AttachmentGalleryPage(
                         ) {
                             when {
                                 showInlinePdf -> {
-                                    PdfPreviewPane(
-                                        filePath = path,
-                                        onFallback = { failure -> pdfFallback = failure },
-                                        isActivePage = isActivePage,
-                                        onZoomedChanged = onZoomedChanged,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    if (
+                                        shouldMountPdfPreview(
+                                            isPdf = screenState.isPdf,
+                                            hasFallback = pdfFallback != null,
+                                            isActivePage = isActivePage,
+                                        )
+                                    ) {
+                                        PdfPreviewPane(
+                                            filePath = path,
+                                            onFallback = { failure -> pdfFallback = failure },
+                                            isActivePage = isActivePage,
+                                            onZoomedChanged = onZoomedChanged,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            ExpressiveLoadingIndicator(size = 32.dp)
+                                        }
+                                    }
                                 }
 
                                 screenState.textPreview != null -> {
