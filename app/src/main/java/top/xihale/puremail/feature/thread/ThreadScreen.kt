@@ -2429,6 +2429,9 @@ internal fun MessageCard(
                         replyTo = email.replyTo,
                         listId = email.listId,
                         streamKey = email.streamKey,
+                        to = email.to,
+                        cc = email.cc,
+                        senderAuth = effectiveSenderAuth,
                     )
                 val isSenderAuthFailed = hasSenderAuthFailure(effectiveSenderAuth)
                 AnimatedVisibility(
