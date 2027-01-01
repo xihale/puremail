@@ -853,7 +853,20 @@ fun ThreadScreen(
                         maxWidth = AdaptiveReaderMaxWidth,
                     ) {
                         val listState = rememberLazyListState()
-                        val displayItems = uiState.displayItems
+                        val displayItems =
+                            remember(
+                                uiState.emails,
+                                uiState.expandedEmailIds,
+                                uiState.initialFirstUnreadEmailId,
+                                uiState.isMiddleRunUnfolded,
+                            ) {
+                                buildThreadDisplayItems(
+                                    emails = uiState.emails,
+                                    expandedEmailIds = uiState.expandedEmailIds,
+                                    firstUnreadEmailId = uiState.initialFirstUnreadEmailId,
+                                    isMiddleRunUnfolded = uiState.isMiddleRunUnfolded,
+                                )
+                            }
                         val reduceMotion = LocalReduceMotion.current || settings.reduceMotion
                         var hasAutoScrolled by remember(threadId, mailboxId, focusedEmailId) { mutableStateOf(false) }
                         var userStartedScrolling by remember(threadId, mailboxId, focusedEmailId) { mutableStateOf(false) }

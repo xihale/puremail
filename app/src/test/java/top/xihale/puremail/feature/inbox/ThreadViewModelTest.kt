@@ -2,7 +2,9 @@ package top.xihale.puremail.feature.inbox
 
 import app.cash.turbine.test
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -53,6 +55,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ThreadViewModelTest {
@@ -2642,6 +2645,7 @@ class ThreadViewModelTest {
                     threadId = "thread-find-1",
                     mailboxId = "1",
                     ioDispatcher = testDispatcher,
+                    defaultDispatcher = testDispatcher,
                 )
             advanceUntilIdle()
 
@@ -2994,5 +2998,617 @@ class ThreadViewModelTest {
             }
 
             assertTrue(keywordCalls.isEmpty())
+        }
+
+    private fun createTaggingDispatcher(
+        delegate: CoroutineDispatcher,
+        tag: String,
+        activeTag: ThreadLocal<String>,
+    ): CoroutineDispatcher =
+        object : CoroutineDispatcher() {
+            override fun dispatch(
+                context: CoroutineContext,
+                block: Runnable,
+            ) {
+                delegate.dispatch(context) {
+                    val previous = activeTag.get()
+                    activeTag.set(tag)
+                    try {
+                        block.run()
+                    } finally {
+                        activeTag.set(previous)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun loadBodySuspendWithActiveFindQueryStripsHtmlOnDefaultDispatcherNotMain() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val activeDispatcherTag = ThreadLocal<String>()
+            val taggingDefaultDispatcher = createTaggingDispatcher(testDispatcher, "default", activeDispatcherTag)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emails =
+                listOf(
+                    EmailSummary(
+                        id = "offload-1",
+                        accountId = "acc-1",
+                        threadId = "thread-offload-1",
+                        from = listOf(Address("Alice", "alice@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Billing",
+                        preview = "Old",
+                        receivedAt = 1_700_000_001_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "offload-2",
+                        accountId = "acc-1",
+                        threadId = "thread-offload-1",
+                        from = listOf(Address("Bob", "bob@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Billing",
+                        preview = "Latest",
+                        receivedAt = 1_700_000_002_000.0,
+                        isSeen = true,
+                    ),
+                )
+            val loadGate = CompletableDeferred<Unit>()
+            val bodiesById =
+                mapOf(
+                    "offload-1" to
+                        RenderedBody(
+                            text = "",
+                            html = "<html><body><p>Invoice #100 and INVOICE #200</p></body></html>",
+                            hasRemoteContent = false,
+                        ),
+                    "offload-2" to
+                        RenderedBody(
+                            text = "",
+                            html = "<html><body><p>Latest receipt summary</p></body></html>",
+                            hasRemoteContent = false,
+                        ),
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails
+
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (emailId == "offload-1") {
+                            loadGate.await()
+                        }
+                        return bodiesById[emailId] ?: error("Unknown email $emailId")
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val recordedDispatcherTags = mutableListOf<String?>()
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-offload-1",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                    defaultDispatcher = taggingDefaultDispatcher,
+                    extractSearchableText = { body ->
+                        recordedDispatcherTags.add(activeDispatcherTag.get())
+                        extractSearchableBodyText(body)
+                    },
+                )
+            advanceUntilIdle()
+
+            // Start expanding offload-1 while loadGate is suspended so loadBodySuspend is in-flight.
+            vm.toggleExpand("offload-1")
+            runCurrent()
+            assertTrue("offload-1" in vm.uiState.value.loadingBodyIds)
+
+            // Activate findQuery while offload-1 is still loading.
+            vm.updateFindQuery("invoice")
+            runCurrent()
+
+            // Unblock offload-1 load; loadBodySuspend must strip HTML on defaultDispatcher, not main.
+            loadGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(mapOf("offload-1" to 2), vm.uiState.value.findMatchCounts)
+            assertTrue("offload-1" in vm.uiState.value.bodies)
+            assertTrue(recordedDispatcherTags.isNotEmpty())
+            assertTrue(
+                "Expected all HTML stripping to run on defaultDispatcher, got=$recordedDispatcherTags",
+                recordedDispatcherTags.all { it == "default" },
+            )
+        }
+
+    @Test
+    fun loadBodySuspendRecountsInBackgroundWhenFindQueryChangesMidLoad() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val activeDispatcherTag = ThreadLocal<String>()
+            val taggingDefaultDispatcher = createTaggingDispatcher(testDispatcher, "default", activeDispatcherTag)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emails =
+                listOf(
+                    EmailSummary(
+                        id = "midchange-1",
+                        accountId = "acc-1",
+                        threadId = "thread-midchange-1",
+                        from = listOf(Address("Alice", "alice@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Billing",
+                        preview = "Old",
+                        receivedAt = 1_700_000_001_000.0,
+                        isSeen = true,
+                    ),
+                    EmailSummary(
+                        id = "midchange-2",
+                        accountId = "acc-1",
+                        threadId = "thread-midchange-1",
+                        from = listOf(Address("Bob", "bob@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Billing",
+                        preview = "Latest",
+                        receivedAt = 1_700_000_002_000.0,
+                        isSeen = true,
+                    ),
+                )
+            val loadGate = CompletableDeferred<Unit>()
+            val bodiesById =
+                mapOf(
+                    "midchange-1" to
+                        RenderedBody(
+                            text = "",
+                            html = "<html><body><p>Draft invoice and final RECEIPT</p></body></html>",
+                            hasRemoteContent = false,
+                        ),
+                    "midchange-2" to
+                        RenderedBody(
+                            text = "",
+                            html = "<html><body><p>Latest summary</p></body></html>",
+                            hasRemoteContent = false,
+                        ),
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails
+
+                    override suspend fun body(emailId: String): RenderedBody {
+                        if (emailId == "midchange-1") {
+                            loadGate.await()
+                        }
+                        return bodiesById[emailId] ?: error("Unknown email $emailId")
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val recordedDispatcherTags = mutableListOf<String?>()
+            var vmRef: ThreadViewModel? = null
+            var triggeredMidLoadChange = false
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-midchange-1",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                    defaultDispatcher = taggingDefaultDispatcher,
+                    extractSearchableText = { body ->
+                        recordedDispatcherTags.add(activeDispatcherTag.get())
+                        if (!triggeredMidLoadChange && body.html?.contains("RECEIPT") == true) {
+                            triggeredMidLoadChange = true
+                            vmRef?.updateFindQuery("receipt")
+                        }
+                        extractSearchableBodyText(body)
+                    },
+                )
+            vmRef = vm
+            advanceUntilIdle()
+
+            vm.toggleExpand("midchange-1")
+            runCurrent()
+            vm.updateFindQuery("invoice")
+            runCurrent()
+
+            loadGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertTrue(triggeredMidLoadChange)
+            assertEquals("receipt", vm.uiState.value.findQuery)
+            assertEquals(mapOf("midchange-1" to 1), vm.uiState.value.findMatchCounts)
+            assertTrue("midchange-1" in vm.uiState.value.bodies)
+            assertTrue(
+                "Expected all HTML stripping on defaultDispatcher, got=$recordedDispatcherTags",
+                recordedDispatcherTags.all { it == "default" },
+            )
+        }
+
+    @Test
+    fun editingFindQueryMultipleTimesStripsEachEmailHtmlOnlyOnce() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emails =
+                (1..4).map { idx ->
+                    EmailSummary(
+                        id = "cache-$idx",
+                        accountId = "acc-1",
+                        threadId = "thread-cache-1",
+                        from = listOf(Address("Sender $idx", "s$idx@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Quarterly report",
+                        preview = "Msg $idx",
+                        receivedAt = 1_700_000_000_000.0 + idx * 1_000.0,
+                        isSeen = true,
+                    )
+                }
+            val bodiesById =
+                mapOf(
+                    "cache-1" to RenderedBody(text = "", html = "<p>Quarterly invoice draft</p>", hasRemoteContent = false),
+                    "cache-2" to RenderedBody(text = "", html = "<p>Approved invoice and budget</p>", hasRemoteContent = false),
+                    "cache-3" to RenderedBody(text = "", html = "<p>General discussion notes</p>", hasRemoteContent = false),
+                    "cache-4" to RenderedBody(text = "", html = "<p>Final invoice summary</p>", hasRemoteContent = false),
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails
+
+                    override suspend fun body(emailId: String): RenderedBody = bodiesById[emailId] ?: error("Unknown email $emailId")
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val stripCount = AtomicInteger(0)
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-cache-1",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                    defaultDispatcher = testDispatcher,
+                    extractSearchableText = { body ->
+                        stripCount.incrementAndGet()
+                        extractSearchableBodyText(body)
+                    },
+                )
+            advanceUntilIdle()
+
+            // Edit findQuery 5 times across the same thread.
+            listOf("inv", "invo", "invoice", "budget", "quarterly").forEach { query ->
+                vm.updateFindQuery(query)
+                advanceUntilIdle()
+            }
+
+            // Each of the 4 messages must be stripped at most once across all 5 query edits.
+            assertEquals(4, stripCount.get())
+            assertEquals(mapOf("cache-1" to 1), vm.uiState.value.findMatchCounts)
+
+            // Full thread reload clears the searchable text cache.
+            vm.loadThread()
+            advanceUntilIdle()
+            assertEquals(8, stripCount.get())
+        }
+
+    @Test
+    fun reindexThreadFindSkipsMailRepositoryBodyReloadForCachedCollapsedMessages() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emails =
+                (1..4).map { idx ->
+                    EmailSummary(
+                        id = "cached-collapsed-$idx",
+                        accountId = "acc-1",
+                        threadId = "thread-cached-collapsed",
+                        from = listOf(Address("Sender $idx", "s$idx@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Project",
+                        preview = "Msg $idx",
+                        receivedAt = 1_700_000_000_000.0 + idx * 1_000.0,
+                        isSeen = true,
+                    )
+                }
+            val bodiesById =
+                mapOf(
+                    "cached-collapsed-1" to RenderedBody(text = "", html = "<p>Alpha invoice</p>", hasRemoteContent = false),
+                    "cached-collapsed-2" to RenderedBody(text = "", html = "<p>Beta invoice invoice</p>", hasRemoteContent = false),
+                    "cached-collapsed-3" to RenderedBody(text = "", html = "<p>Gamma no hit</p>", hasRemoteContent = false),
+                    "cached-collapsed-4" to RenderedBody(text = "", html = "<p>Delta latest</p>", hasRemoteContent = false),
+                )
+            val gatewayBodyCalls = mutableMapOf<String, AtomicInteger>()
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails
+
+                    override suspend fun body(emailId: String): RenderedBody {
+                        gatewayBodyCalls.computeIfAbsent(emailId) { AtomicInteger(0) }.incrementAndGet()
+                        return bodiesById[emailId] ?: error("Unknown email $emailId")
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            // Pre-populate L1 memory cache for collapsed messages 1 and 2 before opening the thread.
+            repo.body("cached-collapsed-1")
+            repo.body("cached-collapsed-2")
+            assertNotNull(repo.cachedBody("cached-collapsed-1"))
+            assertNotNull(repo.cachedBody("cached-collapsed-2"))
+            gatewayBodyCalls.clear()
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-cached-collapsed",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                    defaultDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            // Only latest (4) is expanded; 1, 2, 3 are collapsed and not in uiState.bodies.
+            assertEquals(setOf("cached-collapsed-4"), vm.uiState.value.bodies.keys)
+            gatewayBodyCalls.clear()
+
+            vm.updateFindQuery("invoice")
+            advanceUntilIdle()
+
+            assertEquals(
+                mapOf("cached-collapsed-1" to 1, "cached-collapsed-2" to 2),
+                vm.uiState.value.findMatchCounts,
+            )
+            // Cached collapsed messages 1 & 2 must NOT invoke gateway.body again; only uncached 3 loads.
+            assertEquals(0, gatewayBodyCalls["cached-collapsed-1"]?.get() ?: 0)
+            assertEquals(0, gatewayBodyCalls["cached-collapsed-2"]?.get() ?: 0)
+            assertEquals(1, gatewayBodyCalls["cached-collapsed-3"]?.get() ?: 0)
+        }
+
+    @Test
+    fun reindexThreadFindKeepsZeroMatchCollapsedBodiesOutOfUiStateAndBatchesUpdates() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val emails =
+                (1..7).map { idx ->
+                    EmailSummary(
+                        id = "batch-$idx",
+                        accountId = "acc-1",
+                        threadId = "thread-batch-1",
+                        from = listOf(Address("Sender $idx", "s$idx@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Sync",
+                        preview = "Msg $idx",
+                        receivedAt = 1_700_000_000_000.0 + idx * 1_000.0,
+                        isSeen = true,
+                    )
+                }
+            val bodiesById =
+                mapOf(
+                    "batch-1" to RenderedBody(text = "No match here", html = null, hasRemoteContent = false),
+                    "batch-2" to RenderedBody(text = "", html = "<p>Target keyword once</p>", hasRemoteContent = false),
+                    "batch-3" to RenderedBody(text = "Zero hits three", html = null, hasRemoteContent = false),
+                    "batch-4" to RenderedBody(text = "Zero hits four", html = null, hasRemoteContent = false),
+                    "batch-5" to RenderedBody(text = "", html = "<p>Keyword and KEYWORD</p>", hasRemoteContent = false),
+                    "batch-6" to RenderedBody(text = "Zero hits six", html = null, hasRemoteContent = false),
+                    "batch-7" to RenderedBody(text = "Latest keyword", html = null, hasRemoteContent = false),
+                )
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails
+
+                    override suspend fun body(emailId: String): RenderedBody = bodiesById[emailId] ?: error("Unknown email $emailId")
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-batch-1",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                    defaultDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            val emissions = mutableListOf<top.xihale.puremail.feature.thread.ThreadUiState>()
+            val collector =
+                launch(testDispatcher) {
+                    vm.uiState.collect { emissions.add(it) }
+                }
+            runCurrent()
+            emissions.clear()
+
+            vm.updateFindQuery("keyword")
+            advanceUntilIdle()
+            collector.cancel()
+
+            val finalState = vm.uiState.value
+            assertEquals(mapOf("batch-2" to 1, "batch-5" to 2, "batch-7" to 1), finalState.findMatchCounts)
+            // Zero-match collapsed messages must stay out of uiState.bodies and bodyMeta.
+            assertEquals(setOf("batch-7"), finalState.bodies.keys)
+            assertEquals(setOf("batch-7"), finalState.bodyMeta.keys)
+            // No emission during find should have mutated bodies.
+            assertTrue(emissions.all { it.bodies.keys == setOf("batch-7") })
+            // Coalesced emissions: query reset + initial count + 1 batched background update (<= 3 vs 14 unbatched).
+            assertTrue(
+                "Expected <= 3 coalesced emissions during find, got ${emissions.size}",
+                emissions.size <= 3,
+            )
+
+            // Revealing a matching collapsed message still loads its body into uiState.bodies.
+            vm.revealMessageForFind("batch-2")
+            advanceUntilIdle()
+            assertTrue("batch-2" in vm.uiState.value.bodies)
+            assertTrue("batch-2" in vm.uiState.value.expandedEmailIds)
+        }
+
+    @Test
+    fun threadFindBenchmarkConfirmsReducedStrippingAndStateEmissions() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val messageCount = 12
+            val queries = listOf("invo", "invoi", "invoic", "invoice")
+            val emails =
+                (1..messageCount).map { idx ->
+                    EmailSummary(
+                        id = "bench-$idx",
+                        accountId = "acc-1",
+                        threadId = "thread-bench-1",
+                        from = listOf(Address("Sender $idx", "s$idx@example.com")),
+                        to = listOf(Address("Me", "me@example.com")),
+                        subject = "Re: Invoice thread",
+                        preview = "Msg $idx",
+                        receivedAt = 1_700_000_000_000.0 + idx * 1_000.0,
+                        isSeen = true,
+                    )
+                }
+            val htmlTemplate =
+                "<html><head><style>.h{color:red}</style></head><body>" +
+                    "<div><p>Monthly statement &amp; invoice details.</p></div>".repeat(20) +
+                    "</body></html>"
+            val zeroMatchHtml =
+                "<html><head><style>.h{color:blue}</style></head><body>" +
+                    "<div><p>General status update without target term.</p></div>".repeat(20) +
+                    "</body></html>"
+            val gateway =
+                object : MailCoreGateway by baseGateway {
+                    override suspend fun threadEmails(
+                        threadId: String,
+                        contextMailboxId: String?,
+                    ): List<EmailSummary> = emails
+
+                    override suspend fun body(emailId: String): RenderedBody {
+                        val idx = emailId.removePrefix("bench-").toInt()
+                        val html = if (idx % 3 == 0) htmlTemplate else zeroMatchHtml
+                        return RenderedBody(text = "", html = html, hasRemoteContent = false)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot(prefetchUi = false)
+
+            val stripInvocations = AtomicInteger(0)
+            val vm =
+                ThreadViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    threadId = "thread-bench-1",
+                    mailboxId = "1",
+                    ioDispatcher = testDispatcher,
+                    defaultDispatcher = testDispatcher,
+                    extractSearchableText = { body ->
+                        stripInvocations.incrementAndGet()
+                        extractSearchableBodyText(body)
+                    },
+                )
+            advanceUntilIdle()
+
+            val stateEmissions = AtomicInteger(0)
+            val collector =
+                launch(testDispatcher) {
+                    vm.uiState.collect { stateEmissions.incrementAndGet() }
+                }
+            runCurrent()
+            stateEmissions.set(0)
+
+            queries.forEach { q ->
+                vm.updateFindQuery(q)
+                advanceUntilIdle()
+            }
+            collector.cancel()
+
+            val uncachedBaselineStrips = queries.size * messageCount // 4 * 12 = 48
+            val unbatchedBaselineEmissions = queries.size * (1 + 2 * (messageCount - 1)) // 4 * 23 = 92
+            val actualStrips = stripInvocations.get()
+            val actualEmissions = stateEmissions.get()
+
+            println(
+                "ThreadFind benchmark ($messageCount HTML msgs, ${queries.size} query edits): " +
+                    "HTML strips $actualStrips vs $uncachedBaselineStrips baseline; " +
+                    "uiState emissions $actualEmissions vs $unbatchedBaselineEmissions baseline",
+            )
+
+            assertEquals(messageCount, actualStrips)
+            assertTrue(actualStrips < uncachedBaselineStrips / 2)
+            assertTrue(actualEmissions <= 12)
+            assertTrue(actualEmissions < unbatchedBaselineEmissions / 4)
+            assertEquals(
+                mapOf("bench-3" to 20, "bench-6" to 20, "bench-9" to 20, "bench-12" to 20),
+                vm.uiState.value.findMatchCounts,
+            )
         }
 }
