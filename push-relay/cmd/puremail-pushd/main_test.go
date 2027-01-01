@@ -3016,3 +3016,281 @@ func BenchmarkHandleSyncAccountsIdempotent(b *testing.B) {
 	totalSaves := saveCalls.Load() - beforeSaves
 	b.ReportMetric(float64(totalSaves)/float64(b.N), "saves/op")
 }
+
+func TestAsyncPersistCoalescesStaggeredBurst(t *testing.T) {
+	ctx := t.Context()
+
+	statePath := filepath.Join(t.TempDir(), "state.enc")
+	encKey := strings.Repeat("88", 32)
+	encStore, err := store.NewEncryptedStore(statePath, encKey)
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+	defer encStore.Close()
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), &countingProvider{})
+
+	var saveCalls atomic.Int32
+	saveDone := make(chan struct{}, 16)
+	s.saveState = func(st store.PersistentState) error {
+		saveCalls.Add(1)
+		err := encStore.Save(st)
+		select {
+		case saveDone <- struct{}{}:
+		default:
+		}
+		return err
+	}
+
+	const updates = 16
+	const step = 25 * time.Millisecond // 15 intervals = 375 ms burst
+	now := time.Now().UTC().Truncate(time.Second)
+
+	for i := range updates {
+		if i > 0 {
+			time.Sleep(step)
+		}
+		ep := fmt.Sprintf("https://ntfy.example/burst-%d", i)
+		s.mu.Lock()
+		u := s.ensureUserLocked("alice")
+		u.Devices[ep] = store.DeviceRecord{
+			Endpoint:      ep,
+			Mode:          "unified_push",
+			RegisteredAt:  now,
+			LastSuccessAt: now,
+		}
+		s.users["alice"] = u
+		s.stateSeq++
+		seq := s.stateSeq
+		s.mu.Unlock()
+
+		s.markDirtyAsync(seq)
+	}
+
+	// Wait for the coalescing window to flush naturally without forcing shutdown early.
+	select {
+	case <-saveDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for coalesced async burst save")
+	}
+	s.shutdownPersister()
+
+	if calls := saveCalls.Load(); calls < 1 || calls > 2 {
+		t.Fatalf("expected 16 staggered async updates over 375ms to coalesce into 1 or 2 saves, got %d", calls)
+	}
+
+	loaded, err := encStore.Load()
+	if err != nil {
+		t.Fatalf("encStore.Load: %v", err)
+	}
+	if got := len(loaded.Users["alice"].Devices); got != updates {
+		t.Fatalf("expected all %d devices persisted after burst, got %d", updates, got)
+	}
+}
+
+func TestAsyncPersistFlushesWithinMaxWaitCapWithoutStarvation(t *testing.T) {
+	ctx := t.Context()
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.persistCoalesceDelay = 80 * time.Millisecond
+	s.persistCoalesceMaxWait = 180 * time.Millisecond
+
+	var saveCalls atomic.Int32
+	firstSave := make(chan time.Time, 1)
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		select {
+		case firstSave <- time.Now():
+		default:
+		}
+		return nil
+	}
+
+	stopUpdates := make(chan struct{})
+	var wg sync.WaitGroup
+	start := time.Now()
+	wg.Go(func() {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for i := 0; ; i++ {
+			s.mu.Lock()
+			s.stateSeq++
+			seq := s.stateSeq
+			s.mu.Unlock()
+			s.markDirtyAsync(seq)
+
+			select {
+			case <-stopUpdates:
+				return
+			case <-ticker.C:
+			}
+		}
+	})
+
+	var flushedAt time.Time
+	select {
+	case flushedAt = <-firstSave:
+	case <-time.After(time.Second):
+		close(stopUpdates)
+		wg.Wait()
+		s.shutdownPersister()
+		t.Fatal("async persister starved under continuous updates and did not flush within max wait cap")
+	}
+
+	close(stopUpdates)
+	wg.Wait()
+	s.shutdownPersister()
+
+	elapsed := flushedAt.Sub(start)
+	if elapsed < 120*time.Millisecond || elapsed > 500*time.Millisecond {
+		t.Fatalf("expected first flush near max wait cap (~180ms), got %s", elapsed)
+	}
+	if calls := saveCalls.Load(); calls < 1 {
+		t.Fatalf("expected at least 1 save call, got %d", calls)
+	}
+}
+
+func TestPersistSyncWakesCoalescingLoopImmediatelyInSingleSave(t *testing.T) {
+	ctx := t.Context()
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = nil
+	s.userLimiter = nil
+	s.persistCoalesceDelay = 5 * time.Second
+	s.persistCoalesceMaxWait = 10 * time.Second
+
+	var (
+		saveCalls atomic.Int32
+		lastMu    sync.Mutex
+		lastSaved store.PersistentState
+	)
+	s.saveState = func(st store.PersistentState) error {
+		saveCalls.Add(1)
+		lastMu.Lock()
+		lastSaved = st
+		lastMu.Unlock()
+		return nil
+	}
+	h := s.routes()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	epAsync := "https://ntfy.example/async-stale"
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{
+		Devices: map[string]store.DeviceRecord{
+			epAsync: {
+				Endpoint:     epAsync,
+				Mode:         "unified_push",
+				RegisteredAt: now.Add(-48 * time.Hour),
+			},
+		},
+	}
+	s.mu.Unlock()
+
+	// Trigger an async update that enters the 5s coalescing window.
+	s.recordDeliveryOutcome("alice", epAsync, now, nil)
+	time.Sleep(25 * time.Millisecond)
+	if got := saveCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 saves while coalescing, got %d", got)
+	}
+
+	// Send a synchronous HTTP mutation; it must wake the loop immediately and complete in 1 Save.
+	epSync := "https://ntfy.example/sync-new"
+	start := time.Now()
+	req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(`{"endpoint":"`+epSync+`"}`))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	elapsed := time.Since(start)
+	s.shutdownPersister()
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("persistSync waited on async coalescing window (%s)", elapsed)
+	}
+	if got := saveCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 Save covering both async and sync updates, got %d", got)
+	}
+
+	lastMu.Lock()
+	devs := lastSaved.Users["alice"].Devices
+	lastMu.Unlock()
+	if _, ok := devs[epSync]; !ok {
+		t.Fatal("expected synced device to be present in persisted snapshot")
+	}
+	asyncRec, ok := devs[epAsync]
+	if !ok || !asyncRec.LastSuccessAt.Equal(now) {
+		t.Fatalf("expected pending async LastSuccessAt=%v in single persisted snapshot, got %+v", now, asyncRec)
+	}
+}
+
+func TestShutdownPersisterWakesCoalescingLoopImmediately(t *testing.T) {
+	ctx := t.Context()
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.persistCoalesceDelay = 5 * time.Second
+	s.persistCoalesceMaxWait = 10 * time.Second
+
+	var (
+		saveCalls atomic.Int32
+		lastMu    sync.Mutex
+		lastSaved store.PersistentState
+	)
+	s.saveState = func(st store.PersistentState) error {
+		saveCalls.Add(1)
+		lastMu.Lock()
+		lastSaved = st
+		lastMu.Unlock()
+		return nil
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	epLive := "https://ntfy.example/shutdown-live"
+	epGone := "https://ntfy.example/shutdown-gone"
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{
+		Devices: map[string]store.DeviceRecord{
+			epLive: {Endpoint: epLive, Mode: "unified_push", RegisteredAt: now.Add(-48 * time.Hour)},
+			epGone: {Endpoint: epGone, Mode: "unified_push", RegisteredAt: now.Add(-48 * time.Hour)},
+		},
+	}
+	s.mu.Unlock()
+
+	s.recordDeliveryOutcome("alice", epLive, now, nil)
+	if pruned, _ := s.recordDeliveryOutcome("alice", epGone, now, &relay.HTTPStatusError{StatusCode: http.StatusGone}); !pruned {
+		t.Fatal("expected epGone to be pruned")
+	}
+
+	time.Sleep(25 * time.Millisecond)
+	if got := saveCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 saves while coalescing before shutdown, got %d", got)
+	}
+
+	start := time.Now()
+	s.shutdownPersister()
+	elapsed := time.Since(start)
+
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("shutdownPersister waited on async coalescing window (%s)", elapsed)
+	}
+	if got := saveCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 Save during shutdown flush, got %d", got)
+	}
+
+	lastMu.Lock()
+	devs := lastSaved.Users["alice"].Devices
+	lastMu.Unlock()
+	if _, stillPresent := devs[epGone]; stillPresent {
+		t.Fatal("expected pruned device epGone to be absent after shutdown flush")
+	}
+	liveRec, ok := devs[epLive]
+	if !ok || !liveRec.LastSuccessAt.Equal(now) {
+		t.Fatalf("expected epLive LastSuccessAt=%v after shutdown flush, got %+v", now, liveRec)
+	}
+}

@@ -672,6 +672,8 @@ internal class LazyMailCoreGateway(
 
     override suspend fun pendingReminders(): List<String> = awaitGateway().pendingReminders()
 
+    override suspend fun pendingReminderCount(): Int = awaitGateway().pendingReminderCount()
+
     override suspend fun listTemplates(accountId: String?): List<EmailTemplate> = awaitGateway().listTemplates(accountId)
 
     override suspend fun createTemplate(

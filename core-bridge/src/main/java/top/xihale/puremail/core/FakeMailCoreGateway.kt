@@ -1916,6 +1916,8 @@ class FakeMailCoreGateway(
 
     override suspend fun pendingReminders(): List<String> = reminders.keys.toList()
 
+    override suspend fun pendingReminderCount(): Int = reminders.size
+
     override suspend fun setThreadKeywords(
         mailboxId: String,
         threadId: String,

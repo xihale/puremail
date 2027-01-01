@@ -9,9 +9,10 @@ pub(crate) fn parse_sender_auth(message: &Message) -> Option<SenderAuth> {
     let mut signed_by: Option<String> = None;
     let mut tls = false;
 
-    let mut auth_results_headers = Vec::new();
-    let mut arc_auth_results_headers = Vec::new();
-    let mut received_spf_headers = Vec::new();
+    let mut topmost_auth_results: Option<String> = None;
+    let mut topmost_arc_auth_results: Option<String> = None;
+    let mut topmost_received_spf: Option<String> = None;
+    let mut topmost_received: Option<String> = None;
     let mut dkim_signature_headers = Vec::new();
     let mut return_path_headers = Vec::new();
 
@@ -20,46 +21,64 @@ pub(crate) fn parse_sender_auth(message: &Message) -> Option<SenderAuth> {
         let name = header_name.as_str();
         let raw = String::from_utf8_lossy(header.raw_value());
         if name.eq_ignore_ascii_case("Authentication-Results") {
-            auth_results_headers.push(raw.into_owned());
+            if topmost_auth_results.is_none() {
+                topmost_auth_results = Some(raw.into_owned());
+            }
         } else if name.eq_ignore_ascii_case("ARC-Authentication-Results") {
-            arc_auth_results_headers.push(raw.into_owned());
+            if topmost_arc_auth_results.is_none() {
+                topmost_arc_auth_results = Some(raw.into_owned());
+            }
         } else if name.eq_ignore_ascii_case("Received-SPF") {
-            received_spf_headers.push(raw.into_owned());
+            if topmost_received_spf.is_none() {
+                topmost_received_spf = Some(raw.into_owned());
+            }
         } else if name.eq_ignore_ascii_case("DKIM-Signature") {
             dkim_signature_headers.push(raw.into_owned());
         } else if name.eq_ignore_ascii_case("Return-Path") {
             return_path_headers.push(raw.into_owned());
-        } else if name.eq_ignore_ascii_case("Received") && received_indicates_tls(&raw) {
-            tls = true;
+        } else if name.eq_ignore_ascii_case("Received") && topmost_received.is_none() {
+            topmost_received = Some(raw.into_owned());
         }
     }
 
-    for value in &auth_results_headers {
-        parse_authentication_results(
+    if let Some(received) = topmost_received.as_deref()
+        && received_indicates_tls(received)
+    {
+        tls = true;
+    }
+
+    let mut arc_passed = false;
+    if let Some(value) = topmost_auth_results.as_deref() {
+        arc_passed = parse_authentication_results(
             value,
             &mut spf,
             &mut dkim,
             &mut dmarc,
             &mut mailed_by,
             &mut signed_by,
-            &mut tls,
-        );
-    }
-
-    for value in &arc_auth_results_headers {
-        parse_authentication_results(
-            value,
-            &mut spf,
-            &mut dkim,
-            &mut dmarc,
-            &mut mailed_by,
-            &mut signed_by,
-            &mut tls,
-        );
-    }
-
-    for value in &received_spf_headers {
+            Some(&mut tls),
+        ) == AuthStatus::Pass;
+    } else if let Some(value) = topmost_received_spf.as_deref() {
         parse_received_spf(value, &mut spf, &mut mailed_by);
+    }
+
+    if arc_passed {
+        if spf == AuthStatus::None
+            && let Some(value) = topmost_received_spf.as_deref()
+        {
+            parse_received_spf(value, &mut spf, &mut mailed_by);
+        }
+        if let Some(value) = topmost_arc_auth_results.as_deref() {
+            parse_authentication_results(
+                value,
+                &mut spf,
+                &mut dkim,
+                &mut dmarc,
+                &mut mailed_by,
+                &mut signed_by,
+                None,
+            );
+        }
     }
 
     if signed_by.is_none() && dkim != AuthStatus::Fail {
@@ -103,20 +122,15 @@ pub(crate) fn parse_sender_auth(message: &Message) -> Option<SenderAuth> {
 }
 
 fn compute_verdict(spf: AuthStatus, dkim: AuthStatus, dmarc: AuthStatus) -> AuthVerdict {
-    match dmarc {
-        AuthStatus::Pass => AuthVerdict::Verified,
-        AuthStatus::Fail => AuthVerdict::Failed,
-        _ => {
-            if spf == AuthStatus::Fail && dkim == AuthStatus::Fail {
-                AuthVerdict::Failed
-            } else if (spf == AuthStatus::Pass && dkim != AuthStatus::Fail)
-                || (dkim == AuthStatus::Pass && spf != AuthStatus::Fail)
-            {
-                AuthVerdict::Verified
-            } else {
-                AuthVerdict::Unverified
-            }
-        }
+    if dmarc == AuthStatus::Fail || (spf == AuthStatus::Fail && dkim == AuthStatus::Fail) {
+        AuthVerdict::Failed
+    } else if dmarc == AuthStatus::Pass
+        || (spf == AuthStatus::Pass && dkim != AuthStatus::Fail)
+        || (dkim == AuthStatus::Pass && spf != AuthStatus::Fail)
+    {
+        AuthVerdict::Verified
+    } else {
+        AuthVerdict::Unverified
     }
 }
 
@@ -127,12 +141,13 @@ fn parse_authentication_results(
     dmarc: &mut AuthStatus,
     mailed_by: &mut Option<String>,
     signed_by: &mut Option<String>,
-    tls: &mut bool,
-) {
+    mut tls: Option<&mut bool>,
+) -> AuthStatus {
     let cleaned = strip_comments(raw);
     let mut header_spf = AuthStatus::None;
     let mut header_dkim = AuthStatus::None;
     let mut header_dmarc = AuthStatus::None;
+    let mut header_arc = AuthStatus::None;
     let mut header_mailed_by: Option<String> = None;
     let mut header_signed_by: Option<String> = None;
 
@@ -213,17 +228,29 @@ fn parse_authentication_results(
                     header_dmarc = status;
                 }
             }
+            "arc" => {
+                let status = parse_auth_status(result_token);
+                if status == AuthStatus::Fail {
+                    header_arc = AuthStatus::Fail;
+                } else if status != AuthStatus::None && header_arc == AuthStatus::None {
+                    header_arc = status;
+                }
+            }
             "tls" | "smtp.tls" => {
-                if result_token.eq_ignore_ascii_case("pass")
+                if (result_token.eq_ignore_ascii_case("pass")
                     || result_token.eq_ignore_ascii_case("yes")
-                    || result_token.eq_ignore_ascii_case("true")
+                    || result_token.eq_ignore_ascii_case("true"))
+                    && let Some(tls_flag) = tls.as_deref_mut()
                 {
-                    *tls = true;
+                    *tls_flag = true;
                 }
             }
             _ => {
-                if method.contains("tls") && result_token.eq_ignore_ascii_case("pass") {
-                    *tls = true;
+                if method.contains("tls")
+                    && result_token.eq_ignore_ascii_case("pass")
+                    && let Some(tls_flag) = tls.as_deref_mut()
+                {
+                    *tls_flag = true;
                 }
             }
         }
@@ -241,9 +268,10 @@ fn parse_authentication_results(
     if mailed_by.is_none() {
         *mailed_by = header_mailed_by;
     }
-    if signed_by.is_none() {
+    if signed_by.is_none() && *dkim != AuthStatus::Fail {
         *signed_by = header_signed_by;
     }
+    header_arc
 }
 
 fn parse_received_spf(raw: &str, spf: &mut AuthStatus, mailed_by: &mut Option<String>) {
@@ -469,10 +497,126 @@ mod tests {
         );
         let auth = parse(raw).expect("auth parsed");
         assert_eq!(auth.spf, AuthStatus::Pass);
-        assert_eq!(auth.dkim, AuthStatus::Pass);
+        assert_eq!(auth.dkim, AuthStatus::None);
         assert_eq!(auth.mailed_by.as_deref(), Some("lists.example.org"));
-        assert_eq!(auth.signed_by.as_deref(), Some("lists.example.org"));
+        assert_eq!(auth.signed_by, None);
         assert_eq!(auth.verdict, AuthVerdict::Verified);
+    }
+
+    #[test]
+    fn ignores_forged_arc_and_lower_received_tls_headers() {
+        let case1 = concat!(
+            "Received: from attacker.example ([198.51.100.1]) by mx.receiver.example with SMTP id abc\r\n",
+            "Authentication-Results: mx.receiver.example; spf=fail smtp.mailfrom=spoof@attacker.example; dkim=fail\r\n",
+            "ARC-Authentication-Results: i=1; forged.example; dmarc=pass header.from=trusted.example\r\n",
+            "Received: from mail.trusted.example by forged.example with ESMTPS (TLS1.3)\r\n",
+            "From: security@trusted.example\r\n\r\nInert test body.\r\n"
+        );
+        let auth1 = crate::parse_summary(case1.as_bytes(), b"")
+            .sender_auth
+            .expect("auth parsed");
+        assert_eq!(auth1.spf, AuthStatus::Fail);
+        assert_eq!(auth1.dkim, AuthStatus::Fail);
+        assert_eq!(auth1.dmarc, AuthStatus::None);
+        assert!(!auth1.tls);
+        assert_eq!(auth1.verdict, AuthVerdict::Failed);
+
+        let case2 = concat!(
+            "Received: from attacker.example ([198.51.100.1]) by mx.receiver.example with SMTP id def\r\n",
+            "Authentication-Results: mx.receiver.example; spf=fail smtp.mailfrom=spoof@attacker.example\r\n",
+            "ARC-Authentication-Results: i=1; forged.example; dmarc=pass; dkim=pass header.d=trusted.example\r\n",
+            "From: security@trusted.example\r\n\r\nInert test body.\r\n"
+        );
+        let auth2 = crate::parse_summary(case2.as_bytes(), b"")
+            .sender_auth
+            .expect("auth parsed");
+        assert_eq!(auth2.spf, AuthStatus::Fail);
+        assert_eq!(auth2.dkim, AuthStatus::None);
+        assert_eq!(auth2.dmarc, AuthStatus::None);
+        assert_eq!(auth2.signed_by, None);
+        assert!(!auth2.tls);
+        assert_eq!(auth2.verdict, AuthVerdict::Unverified);
+    }
+
+    #[test]
+    fn ignores_secondary_authentication_results_headers() {
+        let raw = concat!(
+            "Authentication-Results: mx.receiver.example; spf=fail smtp.mailfrom=spoof@attacker.example\r\n",
+            "Authentication-Results: forged.example; dkim=pass header.d=trusted.example; dmarc=pass; tls=pass\r\n",
+            "From: security@trusted.example\r\n\r\n",
+            "Body\r\n"
+        );
+        let auth = parse(raw).expect("auth parsed");
+        assert_eq!(auth.spf, AuthStatus::Fail);
+        assert_eq!(auth.dkim, AuthStatus::None);
+        assert_eq!(auth.dmarc, AuthStatus::None);
+        assert_eq!(auth.signed_by, None);
+        assert!(!auth.tls);
+        assert_eq!(auth.verdict, AuthVerdict::Unverified);
+    }
+
+    #[test]
+    fn received_spf_fail_is_not_shadowed_by_arc_or_lower_received_spf() {
+        let raw = concat!(
+            "Received-SPF: fail (mx.receiver.example: domain of spoof@attacker.example does not designate 198.51.100.1)\r\n",
+            "Received-SPF: pass (forged.example: domain of security@trusted.example designates 203.0.113.1)\r\n",
+            "ARC-Authentication-Results: i=1; forged.example; spf=pass; dkim=pass header.d=trusted.example; dmarc=pass\r\n",
+            "From: security@trusted.example\r\n\r\n",
+            "Body\r\n"
+        );
+        let auth = parse(raw).expect("auth parsed");
+        assert_eq!(auth.spf, AuthStatus::Fail);
+        assert_eq!(auth.dkim, AuthStatus::None);
+        assert_eq!(auth.dmarc, AuthStatus::None);
+        assert_eq!(auth.mailed_by.as_deref(), Some("attacker.example"));
+        assert_eq!(auth.signed_by, None);
+        assert_eq!(auth.verdict, AuthVerdict::Unverified);
+    }
+
+    #[test]
+    fn trusts_arc_only_when_topmost_authentication_results_has_arc_pass() {
+        let raw = concat!(
+            "Received: from list.example.org by mx.receiver.example with SMTP id 123\r\n",
+            "Authentication-Results: mx.receiver.example; spf=fail smtp.mailfrom=bounce@list.example.org; arc=pass (i=1)\r\n",
+            "ARC-Authentication-Results: i=1; list.example.org; spf=pass; dkim=pass header.d=sender.example; dmarc=pass; tls=pass\r\n",
+            "From: user@sender.example\r\n\r\n",
+            "Body\r\n"
+        );
+        let auth = parse(raw).expect("auth parsed");
+        // Explicit fail from topmost Authentication-Results is never overridden by ARC.
+        assert_eq!(auth.spf, AuthStatus::Fail);
+        // Missing DKIM/DMARC fields may backfill when topmost Authentication-Results has arc=pass.
+        assert_eq!(auth.dkim, AuthStatus::Pass);
+        assert_eq!(auth.dmarc, AuthStatus::Pass);
+        assert_eq!(auth.signed_by.as_deref(), Some("sender.example"));
+        // ARC never elevates transport TLS for the receiving hop.
+        assert!(!auth.tls);
+        assert_eq!(auth.verdict, AuthVerdict::Verified);
+    }
+
+    #[test]
+    fn arc_pass_does_not_outrank_received_spf_fail_or_override_both_failed() {
+        let raw = concat!(
+            "Authentication-Results: mx.receiver.example; dkim=fail; arc=pass (i=1)\r\n",
+            "Received-SPF: fail (mx.receiver.example: domain of spoof@attacker.example does not designate 198.51.100.1)\r\n",
+            "ARC-Authentication-Results: i=1; relay.example; spf=pass; dkim=pass header.d=trusted.example; dmarc=pass\r\n",
+            "From: security@trusted.example\r\n\r\n",
+            "Body\r\n"
+        );
+        let auth = parse(raw).expect("auth parsed");
+        assert_eq!(auth.spf, AuthStatus::Fail);
+        assert_eq!(auth.dkim, AuthStatus::Fail);
+        assert_eq!(auth.dmarc, AuthStatus::Pass);
+        assert_eq!(auth.signed_by, None);
+        assert_eq!(auth.verdict, AuthVerdict::Failed);
+    }
+
+    #[test]
+    fn compute_verdict_never_verifies_when_spf_and_dkim_both_fail() {
+        assert_eq!(
+            compute_verdict(AuthStatus::Fail, AuthStatus::Fail, AuthStatus::Pass),
+            AuthVerdict::Failed
+        );
     }
 
     #[test]

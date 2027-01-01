@@ -1037,7 +1037,8 @@ class NotificationHelper(
      * [CHANNEL_REMINDERS] using [NotificationPolicy.REMINDER_ID_RANGE].
      *
      * Respects [UserSettings.notificationsEnabled], Android `POST_NOTIFICATIONS` permission,
-     * and [UserSettings.notificationPrivacyHideContent], and opens the target thread on tap.
+     * [UserSettings.appLockEnabled], and [UserSettings.notificationPrivacyHideContent], and opens
+     * the target thread on tap.
      */
     fun postReminderNotification(
         reminder: DueReminder,
@@ -1084,13 +1085,16 @@ class NotificationHelper(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
+        val redactShadeContent = settings.appLockEnabled
+        val redactLockScreen = settings.notificationPrivacyHideContent || settings.appLockEnabled
+        val redactedTitle = NotificationPolicy.redactedTitle(appContext.getString(R.string.app_name))
+        val redactedContentText = appContext.getString(R.string.notif_reminder_redacted_text)
         val builder =
             NotificationCompat
                 .Builder(appContext, CHANNEL_REMINDERS)
                 .setSmallIcon(R.drawable.ic_stat_puremail)
-                .setContentTitle(contentTitle)
-                .setContentText(subject)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+                .setContentTitle(if (redactShadeContent) redactedTitle else contentTitle)
+                .setContentText(if (redactShadeContent) redactedContentText else subject)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setWhen(reminder.remindAt)
@@ -1100,11 +1104,15 @@ class NotificationHelper(
                 .setAutoCancel(true)
                 .setContentIntent(openPending)
 
-        if (account != null) {
+        if (!redactShadeContent) {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+        }
+
+        if (account != null && !redactShadeContent) {
             builder.setSubText(account.email)
         }
 
-        if (settings.notificationPrivacyHideContent) {
+        if (redactLockScreen) {
             builder
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(buildPublicRedactedReminderNotification())

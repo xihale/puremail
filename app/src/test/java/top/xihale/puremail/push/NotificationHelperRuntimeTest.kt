@@ -655,6 +655,78 @@ class NotificationHelperRuntimeTest {
     }
 
     @Test
+    fun postReminderNotification_redactsShadeAndLockScreenWhenAppLockEnabled() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val nm = app.getSystemService(NotificationManager::class.java)
+        val helper = NotificationHelper(app)
+        val account = sampleAccount(id = "acc-work", email = "alex@acme.dev", displayName = "Work")
+        val reminder =
+            DueReminder(
+                emailId = "email-31",
+                threadId = "thread-31",
+                accountId = account.id,
+                mailboxId = "mb-inbox",
+                kind = ReminderKind.FOLLOW_UP,
+                sender = "Secret Sender",
+                subject = "Confidential Subject",
+                snippet = "Top secret reminder snippet",
+                remindAt = 1_700_000_000_000L,
+            )
+
+        assertTrue(
+            helper.postReminderNotification(
+                reminder = reminder,
+                account = account,
+                settings =
+                    UserSettings(
+                        notificationsEnabled = true,
+                        appLockEnabled = true,
+                        notificationPrivacyHideContent = false,
+                    ),
+            ),
+        )
+
+        val notificationId = NotificationHelper.notificationIdForReminder("thread-31")
+        val posted = shadowOf(nm).getNotification(notificationId)
+        assertNotNull(posted)
+        assertEquals(
+            NotificationPolicy.redactedTitle(app.getString(R.string.app_name)),
+            posted.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+        )
+        assertEquals(
+            app.getString(R.string.notif_reminder_redacted_text),
+            posted.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        )
+        assertNull(posted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        assertNull(posted.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, posted.visibility)
+        assertNotNull(posted.publicVersion)
+        assertEquals(NotificationHelper.CHANNEL_REMINDERS, posted.publicVersion.channelId)
+        assertEquals(
+            NotificationPolicy.redactedTitle(app.getString(R.string.app_name)),
+            posted.publicVersion.extras
+                .getCharSequence(Notification.EXTRA_TITLE)
+                ?.toString(),
+        )
+        assertEquals(
+            app.getString(R.string.notif_reminder_redacted_text),
+            posted.publicVersion.extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                ?.toString(),
+        )
+
+        val tapIntent = shadowOf(posted.contentIntent).savedIntent
+        assertEquals(NotificationHelper.ACTION_OPEN_THREAD, tapIntent.action)
+        assertEquals("thread-31", tapIntent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID))
+        assertEquals("mb-inbox", tapIntent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID))
+        assertEquals("email-31", tapIntent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID))
+        assertEquals(account.id, tapIntent.getStringExtra(NotificationHelper.EXTRA_ACCOUNT_ID))
+    }
+
+    @Test
     fun ensureChannels_registersPushServiceChannelWithLocalizedResourceName() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val nm = app.getSystemService(NotificationManager::class.java)

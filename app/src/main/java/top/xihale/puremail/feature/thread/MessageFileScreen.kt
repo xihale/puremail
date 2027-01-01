@@ -588,6 +588,9 @@ fun MessageFileScreen(
                                                 from = saved.from,
                                                 replyTo = saved.replyTo,
                                                 listId = saved.listId,
+                                                to = saved.to,
+                                                cc = saved.cc,
+                                                senderAuth = effectiveSenderAuth,
                                             )
                                         val isSenderAuthFailed = hasSenderAuthFailure(effectiveSenderAuth)
 

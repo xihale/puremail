@@ -98,14 +98,127 @@ internal fun extractEmailDomain(email: String): String? {
     return domain.takeIf { it.isNotEmpty() }
 }
 
+private data class MailingListTargets(
+    val addresses: Set<String>,
+    val domains: Set<String>,
+) {
+    val isEmpty: Boolean
+        get() = addresses.isEmpty() && domains.isEmpty()
+}
+
+private fun isValidDomainLabelSet(domain: String): Boolean {
+    if (domain.isEmpty() || !domain.contains('.') || domain.any { it.isWhitespace() || it == '@' }) {
+        return false
+    }
+    return domain.split('.').all { it.isNotEmpty() }
+}
+
+private fun normalizeDomain(raw: String?): String? {
+    val normalized =
+        raw
+            ?.trim()
+            ?.trimEnd('.')
+            ?.lowercase()
+            .orEmpty()
+    return normalized.takeIf(::isValidDomainLabelSet)
+}
+
+private fun normalizeListIdentifier(raw: String?): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    val angleStart = trimmed.indexOf('<')
+    val angleEnd = if (angleStart >= 0) trimmed.indexOf('>', startIndex = angleStart + 1) else -1
+    val candidate =
+        if (angleStart >= 0 && angleEnd > angleStart) {
+            trimmed.substring(angleStart + 1, angleEnd)
+        } else {
+            trimmed
+        }
+    val cleaned =
+        candidate
+            .trim()
+            .trim('<', '>', '"', '\'')
+            .trimEnd('.')
+            .lowercase()
+    if (cleaned.isEmpty() || cleaned.any { it.isWhitespace() }) return null
+    return cleaned
+}
+
+private fun extractMailingListTargets(
+    listId: String?,
+    streamKey: String?,
+): MailingListTargets {
+    val rawCandidates =
+        buildList {
+            listId?.takeIf { it.isNotBlank() }?.let(::add)
+            if (streamKey != null && streamKey.startsWith("list:", ignoreCase = true)) {
+                streamKey.substring(5).takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
+    if (rawCandidates.isEmpty()) {
+        return MailingListTargets(addresses = emptySet(), domains = emptySet())
+    }
+
+    val addresses = mutableSetOf<String>()
+    val domains = mutableSetOf<String>()
+    for (raw in rawCandidates) {
+        val normalized = normalizeListIdentifier(raw) ?: continue
+        if ('@' in normalized) {
+            val domain = extractEmailDomain(normalized)?.takeIf(::isValidDomainLabelSet) ?: continue
+            addresses.add(normalized)
+            domains.add(domain)
+        } else if (isValidDomainLabelSet(normalized)) {
+            domains.add(normalized)
+            val firstDot = normalized.indexOf('.')
+            if (firstDot > 0 && firstDot < normalized.lastIndex) {
+                val localPart = normalized.substring(0, firstDot)
+                val parentDomain = normalized.substring(firstDot + 1)
+                if (isValidDomainLabelSet(parentDomain)) {
+                    addresses.add("$localPart@$parentDomain")
+                    domains.add(parentDomain)
+                }
+            }
+        }
+    }
+    return MailingListTargets(addresses = addresses, domains = domains)
+}
+
+private fun isDomainAligned(
+    first: String,
+    second: String,
+): Boolean {
+    val normalizedFirst = normalizeDomain(first) ?: return false
+    val normalizedSecond = normalizeDomain(second) ?: return false
+    return normalizedFirst == normalizedSecond ||
+        normalizedFirst.endsWith(".$normalizedSecond") ||
+        normalizedSecond.endsWith(".$normalizedFirst")
+}
+
+private fun isVerifiedMailingListReply(
+    normalizedEmail: String,
+    domain: String?,
+    listTargets: MailingListTargets,
+    recipientEmails: Set<String>,
+    signedByDomain: String?,
+): Boolean {
+    val matchesList =
+        normalizedEmail in listTargets.addresses ||
+            (domain != null && domain in listTargets.domains)
+    if (!matchesList) return false
+    if (normalizedEmail in recipientEmails) return true
+    return signedByDomain != null && domain != null && isDomainAligned(signedByDomain, domain)
+}
+
 internal fun analyzeReplyToMismatch(
     from: List<Address>,
     replyTo: List<Address>,
     listId: String? = null,
     streamKey: String? = null,
+    to: List<Address> = emptyList(),
+    cc: List<Address> = emptyList(),
+    senderAuth: SenderAuth? = null,
 ): ReplyToMismatchSummary {
     if (replyTo.isEmpty() || from.isEmpty()) return ReplyToMismatchSummary.None
-    if (isMailingListMessage(listId, streamKey)) return ReplyToMismatchSummary.None
 
     val fromEmails =
         from
@@ -114,12 +227,46 @@ internal fun analyzeReplyToMismatch(
             .toSet()
     if (fromEmails.isEmpty()) return ReplyToMismatchSummary.None
 
+    val listTargets =
+        if (!hasSenderAuthFailure(senderAuth) && isMailingListMessage(listId, streamKey)) {
+            extractMailingListTargets(listId = listId, streamKey = streamKey)
+        } else {
+            MailingListTargets(addresses = emptySet(), domains = emptySet())
+        }
+    val recipientEmails =
+        if (listTargets.isEmpty) {
+            emptySet()
+        } else {
+            (to + cc)
+                .map { it.email.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        }
+    val signedByDomain =
+        if (listTargets.isEmpty || senderAuth?.dkim == AuthStatus.FAIL) {
+            null
+        } else {
+            normalizeDomain(senderAuth?.signedBy)
+        }
+
     val fromDomains = fromEmails.mapNotNull(::extractEmailDomain).toSet()
     val mismatched =
         replyTo
             .filter { address ->
                 val normalized = address.email.trim().lowercase()
-                normalized.isNotEmpty() && normalized !in fromEmails
+                if (normalized.isEmpty() || normalized in fromEmails) {
+                    false
+                } else if (!listTargets.isEmpty) {
+                    !isVerifiedMailingListReply(
+                        normalizedEmail = normalized,
+                        domain = extractEmailDomain(normalized),
+                        listTargets = listTargets,
+                        recipientEmails = recipientEmails,
+                        signedByDomain = signedByDomain,
+                    )
+                } else {
+                    true
+                }
             }.distinctBy { it.email.trim().lowercase() }
     if (mismatched.isEmpty()) return ReplyToMismatchSummary.None
 
@@ -149,12 +296,18 @@ internal fun classifyReplyToMismatch(
     replyTo: List<Address>,
     listId: String? = null,
     streamKey: String? = null,
+    to: List<Address> = emptyList(),
+    cc: List<Address> = emptyList(),
+    senderAuth: SenderAuth? = null,
 ): ReplyToMismatchLevel =
     analyzeReplyToMismatch(
         from = from,
         replyTo = replyTo,
         listId = listId,
         streamKey = streamKey,
+        to = to,
+        cc = cc,
+        senderAuth = senderAuth,
     ).level
 
 internal fun hasReplyToMismatch(
@@ -162,12 +315,18 @@ internal fun hasReplyToMismatch(
     replyTo: List<Address>,
     listId: String? = null,
     streamKey: String? = null,
+    to: List<Address> = emptyList(),
+    cc: List<Address> = emptyList(),
+    senderAuth: SenderAuth? = null,
 ): Boolean =
     classifyReplyToMismatch(
         from = from,
         replyTo = replyTo,
         listId = listId,
         streamKey = streamKey,
+        to = to,
+        cc = cc,
+        senderAuth = senderAuth,
     ) == ReplyToMismatchLevel.CROSS_DOMAIN
 
 internal fun formatMismatchedReplyToTarget(
