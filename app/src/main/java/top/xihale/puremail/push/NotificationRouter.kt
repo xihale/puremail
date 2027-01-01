@@ -353,7 +353,12 @@ class NotificationRouter internal constructor(
                 return emptyList()
             }
 
-            val settings = settingsRepository.settings.value
+            val settings =
+                if (settingsRepository.isLoaded.value) {
+                    settingsRepository.settings.value
+                } else {
+                    settingsRepository.settings.value.copy(appLockEnabled = true)
+                }
             if (!settings.notificationsEnabled) {
                 // Master notifications toggle is off: acknowledge so stale reminders don't fire later if re-enabled.
                 mailRepository.acknowledgeReminderNotifications(dueReminders.map { it.emailId })
