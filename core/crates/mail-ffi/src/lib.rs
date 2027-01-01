@@ -3120,6 +3120,11 @@ impl MailCore {
         Ok(email_ids.iter().map(i64::to_string).collect())
     }
 
+    pub async fn pending_reminder_count(&self) -> CoreResult<u32> {
+        self.blocking(|engine| engine.pending_reminder_count())
+            .await
+    }
+
     pub async fn set_thread_keywords(
         &self,
         mailbox_id: String,

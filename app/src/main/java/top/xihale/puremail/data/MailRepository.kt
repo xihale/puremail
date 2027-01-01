@@ -346,7 +346,7 @@ class MailRepository(
                                 }
                             val snoozedDeferred =
                                 async {
-                                    runSuspendCatching { gateway.pendingReminders().size }.getOrDefault(0)
+                                    runSuspendCatching { gateway.pendingReminderCount() }.getOrDefault(0)
                                 }
                             val mutedDeferred =
                                 async {
@@ -731,23 +731,33 @@ class MailRepository(
 
     private suspend fun processMailboxRefresh(pending: PendingMailboxRefresh) {
         val startGeneration = synchronized(mailboxStateLock) { mailboxGeneration }
-        val updatedMailboxes =
-            runSuspendCatching { gateway.listMailboxes(null) }
-                .onFailure { err ->
-                    Log.w(TAG, "Failed to refresh mailboxes: ${err.message}")
-                }.getOrNull() ?: return
+        val effectiveMailboxes =
+            coroutineScope {
+                val mailboxesDeferred = async { runSuspendCatching { gateway.listMailboxes(null) } }
+                val starredDeferred = async { runSuspendCatching { gateway.starredThreadCount() } }
+                val snoozedDeferred = async { runSuspendCatching { gateway.pendingReminderCount() } }
+                val mutedDeferred = async { runSuspendCatching { gateway.mutedThreadCount() } }
 
-        val effectiveMailboxes = updateMailboxesIfCurrent(startGeneration, updatedMailboxes)
-        _starredCount.value =
-            runSuspendCatching { gateway.starredThreadCount() }
-                .getOrDefault(_starredCount.value)
-        _snoozedCount.value =
-            runSuspendCatching { gateway.pendingReminders().size }
-                .getOrDefault(_snoozedCount.value)
-        _mutedCount.value =
-            runSuspendCatching { gateway.mutedThreadCount() }
-                .getOrDefault(_mutedCount.value)
-        notifyReminderAlarm()
+                val updatedMailboxes =
+                    mailboxesDeferred
+                        .await()
+                        .onFailure { err ->
+                            Log.w(TAG, "Failed to refresh mailboxes: ${err.message}")
+                        }.getOrNull()
+                if (updatedMailboxes == null) {
+                    starredDeferred.cancel()
+                    snoozedDeferred.cancel()
+                    mutedDeferred.cancel()
+                    return@coroutineScope null
+                }
+
+                val resolvedMailboxes = updateMailboxesIfCurrent(startGeneration, updatedMailboxes)
+                _starredCount.value = starredDeferred.await().getOrDefault(_starredCount.value)
+                _snoozedCount.value = snoozedDeferred.await().getOrDefault(_snoozedCount.value)
+                _mutedCount.value = mutedDeferred.await().getOrDefault(_mutedCount.value)
+                resolvedMailboxes
+            } ?: return
+
         val inboxIds =
             effectiveMailboxes
                 .asSequence()
@@ -760,6 +770,7 @@ class MailRepository(
             }
         memoryCache.invalidateThreadPages(changedIds, inboxIds)
         _mailboxChanges.tryEmit(changedIds)
+        scope.launch(ioDispatcher) { notifyReminderAlarm() }
         if (localDraftFallbackStore.drafts.value.isNotEmpty() &&
             effectiveMailboxes.any { it.role == MailboxRole.DRAFTS }
         ) {
@@ -2048,17 +2059,15 @@ class MailRepository(
 
     // --- Reminders ---
 
-    private suspend fun refreshSnoozedCount() {
-        _starredCount.value =
-            runSuspendCatching { gateway.starredThreadCount() }
-                .getOrDefault(_starredCount.value)
-        _snoozedCount.value =
-            runSuspendCatching { gateway.pendingReminders().size }
-                .getOrDefault(_snoozedCount.value)
-        _mutedCount.value =
-            runSuspendCatching { gateway.mutedThreadCount() }
-                .getOrDefault(_mutedCount.value)
-    }
+    private suspend fun refreshSnoozedCount() =
+        coroutineScope {
+            val starredDeferred = async { runSuspendCatching { gateway.starredThreadCount() } }
+            val snoozedDeferred = async { runSuspendCatching { gateway.pendingReminderCount() } }
+            val mutedDeferred = async { runSuspendCatching { gateway.mutedThreadCount() } }
+            _starredCount.value = starredDeferred.await().getOrDefault(_starredCount.value)
+            _snoozedCount.value = snoozedDeferred.await().getOrDefault(_snoozedCount.value)
+            _mutedCount.value = mutedDeferred.await().getOrDefault(_mutedCount.value)
+        }
 
     private suspend fun syncAliasesToCore(
         accounts: List<Account>,
@@ -2170,9 +2179,16 @@ class MailRepository(
 
     private suspend fun refreshMailboxesAndSnoozedCount() {
         val generation = synchronized(mailboxStateLock) { ++mailboxGeneration }
-        runSuspendCatching { gateway.listMailboxes(null) }
-            .onSuccess { updateMailboxesIfCurrent(generation, it) }
-        refreshSnoozedCount()
+        coroutineScope {
+            val mailboxesDeferred = async { runSuspendCatching { gateway.listMailboxes(null) } }
+            val starredDeferred = async { runSuspendCatching { gateway.starredThreadCount() } }
+            val snoozedDeferred = async { runSuspendCatching { gateway.pendingReminderCount() } }
+            val mutedDeferred = async { runSuspendCatching { gateway.mutedThreadCount() } }
+            mailboxesDeferred.await().onSuccess { updateMailboxesIfCurrent(generation, it) }
+            _starredCount.value = starredDeferred.await().getOrDefault(_starredCount.value)
+            _snoozedCount.value = snoozedDeferred.await().getOrDefault(_snoozedCount.value)
+            _mutedCount.value = mutedDeferred.await().getOrDefault(_mutedCount.value)
+        }
         val inboxIds =
             _mailboxes.value
                 .asSequence()

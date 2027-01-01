@@ -593,6 +593,15 @@ impl Store {
             .collect::<rusqlite::Result<_>>()
             .storage()
     }
+
+    pub fn pending_reminder_count(&self) -> Result<u32> {
+        let connection = self.read();
+        connection
+            .prepare_cached("SELECT COUNT(*) FROM reminder WHERE surfaced_at IS NULL")
+            .storage()?
+            .query_row([], |row| row.get(0))
+            .storage()
+    }
 }
 
 #[cfg(test)]

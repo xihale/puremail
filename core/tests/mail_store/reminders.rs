@@ -1691,3 +1691,51 @@ fn surface_due_reminders_does_not_block_behind_writer_lock_when_none_due() {
         "surface_due_reminders_with_details blocked behind writer lock: {details_elapsed:?}"
     );
 }
+
+#[test]
+fn pending_reminder_count_counts_only_unsurfaced_reminders_and_matches_pending_reminders() {
+    let (store, _directory, _) = setup();
+
+    assert_eq!(store.pending_reminder_count().unwrap(), 0);
+    assert_eq!(
+        store.pending_reminder_count().unwrap() as usize,
+        store.pending_reminders().unwrap().len()
+    );
+
+    let first = thread_with(&store, "Subject 2");
+    let second = thread_with(&store, "Subject 3");
+    let third = thread_with(&store, "Subject 4");
+
+    store.set_reminder(first.latest.id, 7_000).unwrap();
+    store.set_reminder(second.latest.id, 12_000).unwrap();
+    store.set_reminder(third.latest.id, 20_000).unwrap();
+
+    assert_eq!(store.pending_reminder_count().unwrap(), 3);
+    assert_eq!(
+        store.pending_reminder_count().unwrap() as usize,
+        store.pending_reminders().unwrap().len()
+    );
+
+    // Surface the first reminder (at 7_000); only the remaining two stay unsurfaced.
+    let (surfaced, _) = store.surface_due_reminders(8_000).unwrap();
+    assert_eq!(surfaced, vec![first.latest.id]);
+    assert_eq!(store.pending_reminder_count().unwrap(), 2);
+    assert_eq!(
+        store.pending_reminder_count().unwrap() as usize,
+        store.pending_reminders().unwrap().len()
+    );
+
+    // Clearing the second reminder drops the count to 1.
+    store.clear_thread_reminders(second.thread_id).unwrap();
+    assert_eq!(store.pending_reminder_count().unwrap(), 1);
+    assert_eq!(
+        store.pending_reminder_count().unwrap() as usize,
+        store.pending_reminders().unwrap().len()
+    );
+
+    // Surfacing the final reminder drops the count back to 0.
+    let (surfaced, _) = store.surface_due_reminders(25_000).unwrap();
+    assert_eq!(surfaced, vec![third.latest.id]);
+    assert_eq!(store.pending_reminder_count().unwrap(), 0);
+    assert!(store.pending_reminders().unwrap().is_empty());
+}
