@@ -730,8 +730,8 @@ impl QueryGrouping {
     fn addressed_to_account(self, column: &str) -> String {
         match self {
             Self::Threaded => format!(
-                "EXISTS (SELECT 1 FROM email x JOIN email_mailbox xm ON xm.email_id = x.id
-           JOIN account a ON a.id = x.account_id, json_each(x.{column}) j
+                "EXISTS (SELECT 1 FROM email x CROSS JOIN email_mailbox xm ON xm.email_id = x.id
+           CROSS JOIN account a ON a.id = x.account_id, json_each(x.{column}) j
            WHERE x.thread_id = mt.thread_id AND xm.mailbox_id = mt.mailbox_id
              AND lower(json_extract(j.value, '$.email')) = lower(a.email))"
             ),
