@@ -7744,3 +7744,73 @@ async fn save_attachment_evicts_stale_persisted_bodystructure_on_decoded_filenam
     assert_eq!(stats.section_fetches, 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn worker_save_source_skips_fetch_raw_when_cached_and_falls_through_when_invalid() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let header = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Cached Source\r\nMessage-ID: <cached-source@example.com>\r\n\r\n";
+    let email_id = seed_uncached_email_with_size(&store, &inbox, 17, header, 1024);
+
+    // Worker has no secret so any call to self.fetch_raw(email_id) fails with Error::Auth.
+    let (_cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let mut worker = Worker::new(
+        crate::test_support::account("alice"),
+        Arc::new(RwLock::new(None)),
+        Arc::new(RwLock::new(None)),
+        TokenCache::default(),
+        Arc::clone(&store),
+        events,
+        cmd_rx,
+        Arc::new(Semaphore::new(crate::BACKGROUND_BLOCKING_PERMITS)),
+    );
+
+    let base_dir = std::env::temp_dir().join(format!(
+        "mail-sync-worker-save-source-{}",
+        uuid::Uuid::new_v4()
+    ));
+
+    // 1. Valid cached source file returns immediately without calling fetch_raw.
+    let hit_dir = base_dir.join("hit");
+    let hit_subdir = hit_dir.join(format!("{email_id}-source"));
+    std::fs::create_dir_all(&hit_subdir).unwrap();
+    let cached_file = hit_subdir.join("Cached Source.txt");
+    let raw_bytes = b"From: a@example.com\r\nSubject: Cached Source\r\n\r\nBody\r\n";
+    std::fs::write(&cached_file, raw_bytes).unwrap();
+    let expected_path = std::fs::canonicalize(&cached_file)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    let actual_path = worker.save_source(email_id, hit_dir).await.unwrap();
+    assert_eq!(actual_path, expected_path);
+    assert_eq!(std::fs::read(&actual_path).unwrap(), raw_bytes);
+
+    // 2. Zero-byte cached file falls through to fetch_raw (Error::Auth).
+    let empty_dir = base_dir.join("empty");
+    let empty_subdir = empty_dir.join(format!("{email_id}-source"));
+    std::fs::create_dir_all(&empty_subdir).unwrap();
+    std::fs::write(empty_subdir.join("empty.txt"), b"").unwrap();
+    let empty_err = worker.save_source(email_id, empty_dir).await.unwrap_err();
+    assert!(
+        matches!(empty_err, Error::Auth),
+        "expected empty cache file to fall through to fetch_raw, got {empty_err:?}"
+    );
+
+    // 3. Symlinked cached file falls through to fetch_raw (Error::Auth).
+    #[cfg(unix)]
+    {
+        let outside = base_dir.join("outside.txt");
+        std::fs::write(&outside, b"From: outside@example.com\r\n\r\nOutside\r\n").unwrap();
+        let symlink_dir = base_dir.join("symlink");
+        let symlink_subdir = symlink_dir.join(format!("{email_id}-source"));
+        std::fs::create_dir_all(&symlink_subdir).unwrap();
+        std::os::unix::fs::symlink(&outside, symlink_subdir.join("link.txt")).unwrap();
+        let symlink_err = worker.save_source(email_id, symlink_dir).await.unwrap_err();
+        assert!(
+            matches!(symlink_err, Error::Auth),
+            "expected symlinked cache file to fall through to fetch_raw, got {symlink_err:?}"
+        );
+    }
+
+    std::fs::remove_dir_all(&base_dir).ok();
+}

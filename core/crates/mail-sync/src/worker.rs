@@ -1077,6 +1077,19 @@ impl Worker {
     }
 
     async fn save_source(&mut self, email_id: i64, directory: PathBuf) -> Result<String> {
+        let subdir = format!("{email_id}-source");
+        let lookup_dir = directory.clone();
+        let lookup_subdir = subdir.clone();
+        let cached = run_blocking(move || {
+            Ok(crate::find_cached_contained_file(
+                &lookup_dir,
+                &lookup_subdir,
+            ))
+        })
+        .await?;
+        if let Some(cached) = cached {
+            return Ok(cached);
+        }
         let raw = self.fetch_raw(email_id).await?;
         let store = self.store.clone();
         run_blocking(move || {
@@ -1087,12 +1100,7 @@ impl Worker {
             } else {
                 name
             };
-            crate::write_contained_file(
-                &directory,
-                &format!("{email_id}-source"),
-                &format!("{filename}.txt"),
-                &raw,
-            )
+            crate::write_contained_file(&directory, &subdir, &format!("{filename}.txt"), &raw)
         })
         .await
     }

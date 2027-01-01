@@ -559,6 +559,47 @@ fn to_me_and_cc_me_match_the_account_address_case_insensitively() {
 }
 
 #[test]
+fn to_me_and_cc_me_threaded_query_plan_drives_subquery_from_email_by_thread() {
+    let (store, _directory, inbox, _) = setup();
+    seed_large_inbox(&store, inbox, 1_000, 50);
+
+    let to_me = ThreadFilter {
+        to_me: true,
+        ..ThreadFilter::default()
+    };
+    let cc_me = ThreadFilter {
+        cc_me: true,
+        ..ThreadFilter::default()
+    };
+
+    let cases = [
+        ("unified to_me", ThreadScope::Unified, &to_me),
+        ("mailbox to_me", ThreadScope::Mailbox(inbox), &to_me),
+        ("unified cc_me", ThreadScope::Unified, &cc_me),
+        ("mailbox cc_me", ThreadScope::Mailbox(inbox), &cc_me),
+    ];
+
+    for (label, scope, filter) in cases {
+        let plan = explain_query_plan(&store, scope, filter, None, None, 50);
+        let joined = plan.join("\n");
+        let email_pos = joined.find("email_by_thread").unwrap_or_else(|| {
+            panic!("{label} should drive correlated subquery from email_by_thread:\n{joined}")
+        });
+        let mailbox_pos = joined.find("email_mailbox_by_email").unwrap_or_else(|| {
+            panic!("{label} should probe email_mailbox via email_mailbox_by_email:\n{joined}")
+        });
+        assert!(
+            email_pos < mailbox_pos,
+            "{label} should probe email_by_thread before email_mailbox_by_email:\n{joined}"
+        );
+        assert!(
+            !joined.contains("email_mailbox_by_uid"),
+            "{label} must not scan email_mailbox_by_uid:\n{joined}"
+        );
+    }
+}
+
+#[test]
 fn since_keeps_threads_received_from_then() {
     let (store, _directory, inbox, _) = setup();
     store
