@@ -1316,7 +1316,9 @@ struct MockImapStats {
     bytes_sent: usize,
     bodystructure_fetches: usize,
     section_fetches: usize,
+    section_bytes: usize,
     raw_fetches: usize,
+    raw_bytes: usize,
 }
 
 #[derive(Clone)]
@@ -1531,7 +1533,11 @@ async fn spawn_mock_imap_connection(
                             };
                             send(&mut write_half, &stats, resp.as_bytes()).await;
                         } else if rest.contains("BODY.PEEK[]") {
-                            stats.lock().await.raw_fetches += 1;
+                            {
+                                let mut guard = stats.lock().await;
+                                guard.raw_fetches += 1;
+                                guard.raw_bytes += msg.raw.len();
+                            }
                             let head =
                                 format!("* 1 FETCH (UID {uid} BODY[]<0> {{{}}}\r\n", msg.raw.len());
                             let tail = format!(")\r\n{tag} OK FETCH completed\r\n");
@@ -1562,6 +1568,7 @@ async fn spawn_mock_imap_connection(
                                 let head = format!("* 1 FETCH (UID {uid}");
                                 send(&mut write_half, &stats, head.as_bytes()).await;
                                 for (section, data) in found {
+                                    stats.lock().await.section_bytes += data.len();
                                     let part_head =
                                         format!(" BODY[{section}]<0> {{{}}}\r\n", data.len());
                                     send(&mut write_half, &stats, part_head.as_bytes()).await;
@@ -7164,6 +7171,578 @@ async fn reset_stale_mailbox_uidvalidity_purges_target_cache_and_resets_store() 
     );
     assert_eq!(store.bodystructure(inbox_email).unwrap(), None);
     assert!(store.local_uids(inbox.id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn save_attachment_decodes_uncached_rfc2047_and_rfc2231_filenames_without_raw_fallback() {
+    let (store, _events, inbox, _) = setup_fake_sync();
+    let att0_bytes = b"RFC2047 PDF payload".to_vec();
+    let att1_bytes = b"RFC2231 PDF payload".to_vec();
+    let att0_b64 = "UkZDMjA0NyBQREYgcGF5bG9hZA==";
+    let att1_b64 = "UkZDMjIzMSBQREYgcGF5bG9hZA==";
+    let body_padding = "X".repeat(128 * 1024);
+
+    let rfc2047_name = "=?UTF-8?B?5oql5ZGKMjAyNi5wZGY=?="; // "报告2026.pdf"
+    let rfc2231_name = "UTF-8''%E6%B5%8B%E8%AF%95%20file.pdf"; // "测试 file.pdf"
+    let raw = format!(
+        "From: sender@example.com\r\n\
+         To: alice@example.com\r\n\
+         Subject: Encoded attachments\r\n\
+         MIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"enc\"\r\n\r\n\
+         --enc\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\n\
+         {body_padding}\r\n\
+         --enc\r\n\
+         Content-Type: application/pdf; name=\"{rfc2047_name}\"\r\n\
+         Content-Disposition: attachment; filename=\"{rfc2047_name}\"\r\n\
+         Content-Transfer-Encoding: base64\r\n\r\n\
+         {att0_b64}\r\n\
+         --enc\r\n\
+         Content-Type: application/pdf\r\n\
+         Content-Disposition: attachment; filename*={rfc2231_name}\r\n\
+         Content-Transfer-Encoding: base64\r\n\r\n\
+         {att1_b64}\r\n\
+         --enc--\r\n"
+    )
+    .into_bytes();
+
+    let email_id = seed_email_for_attachment_test(&store, &inbox, 950, &raw, false);
+    let persisted_parts = vec![
+        BodyPart {
+            section: "1".into(),
+            transfer_encoding: "7bit".into(),
+            mime_type: "text/plain".into(),
+            charset: Some("utf-8".into()),
+            disposition: None,
+            filename: None,
+            content_id: None,
+            octets: body_padding.len() as u32,
+            is_attachment: false,
+        },
+        BodyPart {
+            section: "2".into(),
+            transfer_encoding: "base64".into(),
+            mime_type: "application/pdf".into(),
+            charset: None,
+            disposition: Some("attachment".into()),
+            filename: Some(rfc2047_name.into()),
+            content_id: None,
+            octets: att0_b64.len() as u32,
+            is_attachment: true,
+        },
+        BodyPart {
+            section: "3".into(),
+            transfer_encoding: "base64".into(),
+            mime_type: "application/pdf".into(),
+            charset: None,
+            disposition: Some("attachment".into()),
+            filename: Some(rfc2231_name.into()),
+            content_id: None,
+            octets: att1_b64.len() as u32,
+            is_attachment: true,
+        },
+    ];
+    store
+        .save_bodystructure(email_id, &persisted_parts)
+        .unwrap();
+
+    let messages = std::collections::HashMap::from([(
+        950,
+        MockImapMessage {
+            raw: raw.clone(),
+            bodystructure_reply: String::new(),
+            sections: std::collections::HashMap::from([
+                ("2".to_owned(), att0_b64.as_bytes().to_vec()),
+                ("3".to_owned(), att1_b64.as_bytes().to_vec()),
+            ]),
+        },
+    )]);
+
+    // 1. Single uncached downloads via save_attachment_with
+    let mut single_client = spawn_mock_imap_server(messages.clone()).await;
+    let single_dir = temp_attachment_dir("encoded-single");
+    let path0 = save_attachment_with(&mut single_client, &store, email_id, 0, &single_dir)
+        .await
+        .unwrap();
+    let path1 = save_attachment_with(&mut single_client, &store, email_id, 1, &single_dir)
+        .await
+        .unwrap();
+    let single_stats = single_client.finish().await;
+
+    assert_eq!(
+        std::path::Path::new(&path0)
+            .file_name()
+            .unwrap()
+            .to_string_lossy(),
+        crate::safe_file_name("报告2026.pdf")
+    );
+    assert_eq!(std::fs::read(&path0).unwrap(), att0_bytes);
+    assert_eq!(
+        std::path::Path::new(&path1)
+            .file_name()
+            .unwrap()
+            .to_string_lossy(),
+        crate::safe_file_name("测试 file.pdf")
+    );
+    assert_eq!(std::fs::read(&path1).unwrap(), att1_bytes);
+    assert_eq!(
+        single_stats.raw_fetches, 0,
+        "single encoded downloads must not fall back to raw; raw_bytes={} section_bytes={}",
+        single_stats.raw_bytes, single_stats.section_bytes
+    );
+    assert_eq!(single_stats.raw_bytes, 0);
+    assert_eq!(single_stats.section_fetches, 2);
+    assert_eq!(single_stats.section_bytes, att0_b64.len() + att1_b64.len());
+    assert!(
+        store.bodystructure(email_id).unwrap().is_some(),
+        "valid email_bodystructure row must be retained after single encoded downloads"
+    );
+    let _ = std::fs::remove_dir_all(&single_dir);
+
+    // 2. Bulk uncached export via save_attachments_with_cache_mode
+    let mut bulk_client = spawn_mock_imap_server(messages).await;
+    let bulk_dir = temp_attachment_dir("encoded-bulk");
+    let bulk_results = save_attachments_with_cache_mode(
+        &mut bulk_client,
+        &store,
+        email_id,
+        &[0, 1],
+        &bulk_dir,
+        false,
+    )
+    .await
+    .unwrap();
+    let bulk_stats = bulk_client.finish().await;
+
+    assert_eq!(bulk_results.len(), 2);
+    let bulk_path0 = bulk_results[0].as_ref().unwrap();
+    let bulk_path1 = bulk_results[1].as_ref().unwrap();
+    assert_eq!(
+        std::path::Path::new(bulk_path0)
+            .file_name()
+            .unwrap()
+            .to_string_lossy(),
+        crate::safe_file_name("报告2026.pdf")
+    );
+    assert_eq!(std::fs::read(bulk_path0).unwrap(), att0_bytes);
+    assert_eq!(
+        std::path::Path::new(bulk_path1)
+            .file_name()
+            .unwrap()
+            .to_string_lossy(),
+        crate::safe_file_name("测试 file.pdf")
+    );
+    assert_eq!(std::fs::read(bulk_path1).unwrap(), att1_bytes);
+    assert_eq!(
+        bulk_stats.raw_fetches, 0,
+        "bulk encoded export must not fall back to raw; raw_bytes={} section_bytes={}",
+        bulk_stats.raw_bytes, bulk_stats.section_bytes
+    );
+    assert_eq!(bulk_stats.raw_bytes, 0);
+    assert_eq!(bulk_stats.section_fetches, 1);
+    assert_eq!(bulk_stats.section_bytes, att0_b64.len() + att1_b64.len());
+    assert!(
+        store.bodystructure(email_id).unwrap().is_some(),
+        "valid email_bodystructure row must be retained after bulk encoded export"
+    );
+    let _ = std::fs::remove_dir_all(&bulk_dir);
+}
+
+#[tokio::test]
+async fn save_attachment_preserves_bodystructure_on_intentional_raw_fallbacks() {
+    let (store, _events, inbox, _) = setup_fake_sync();
+
+    // 1. Undecodable encoded headers (malformed RFC 2047 + unsupported RFC 2231 charset)
+    let att_b64 = "UERGLURBVEE="; // "PDF-DATA"
+    let undecodable_raw = format!(
+        "From: a@example.com\r\nTo: alice@example.com\r\nSubject: Undecodable\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"u\"\r\n\r\n\
+         --u\r\nContent-Type: text/plain\r\n\r\nHi\r\n\
+         --u\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"=?UTF-8?X?YWJj?=\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{att_b64}\r\n\
+         --u\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename*=UNKNOWN-CS''%E6%B5%8B.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n{att_b64}\r\n\
+         --u--\r\n"
+    )
+    .into_bytes();
+    let undecodable_id =
+        seed_email_for_attachment_test(&store, &inbox, 951, &undecodable_raw, false);
+    store
+        .save_bodystructure(
+            undecodable_id,
+            &[
+                BodyPart {
+                    section: "2".into(),
+                    transfer_encoding: "base64".into(),
+                    mime_type: "application/pdf".into(),
+                    charset: None,
+                    disposition: Some("attachment".into()),
+                    filename: Some("=?UTF-8?X?YWJj?=".into()),
+                    content_id: None,
+                    octets: att_b64.len() as u32,
+                    is_attachment: true,
+                },
+                BodyPart {
+                    section: "3".into(),
+                    transfer_encoding: "base64".into(),
+                    mime_type: "application/pdf".into(),
+                    charset: None,
+                    disposition: Some("attachment".into()),
+                    filename: Some("UNKNOWN-CS''%E6%B5%8B.pdf".into()),
+                    content_id: None,
+                    octets: att_b64.len() as u32,
+                    is_attachment: true,
+                },
+            ],
+        )
+        .unwrap();
+
+    // 2. Unnamed message/rfc822 attachment
+    let rfc822_raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Forwarded\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"r\"\r\n\r\n\
+         --r\r\nContent-Type: text/plain\r\n\r\nSee attached\r\n\
+         --r\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n\
+         From: inner@example.com\r\nSubject: Inner Msg\r\n\r\nInner body\r\n\
+         --r--\r\n"
+        .to_vec();
+    let rfc822_id = seed_email_for_attachment_test(&store, &inbox, 952, &rfc822_raw, false);
+    store
+        .save_bodystructure(
+            rfc822_id,
+            &[BodyPart {
+                section: "2".into(),
+                transfer_encoding: "7bit".into(),
+                mime_type: "message/rfc822".into(),
+                charset: None,
+                disposition: Some("attachment".into()),
+                filename: None,
+                content_id: None,
+                octets: 60,
+                is_attachment: true,
+            }],
+        )
+        .unwrap();
+
+    // 3. RFC 2047 and RFC 2231 encoded winmail.dat (TNEF) filenames with octet-stream MIME type
+    let tnef_b64 = "VE5FRi1QQVlMT0FE"; // "TNEF-PAYLOAD"
+    let tnef_2047_raw = format!(
+        "From: a@example.com\r\nTo: alice@example.com\r\nSubject: Encoded TNEF 2047\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"t1\"\r\n\r\n\
+         --t1\r\nContent-Type: text/plain\r\n\r\nHi\r\n\
+         --t1\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"=?UTF-8?B?d2lubWFpbC5kYXQ=?=\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{tnef_b64}\r\n\
+         --t1--\r\n"
+    )
+    .into_bytes();
+    let tnef_2047_id = seed_email_for_attachment_test(&store, &inbox, 953, &tnef_2047_raw, false);
+    store
+        .save_bodystructure(
+            tnef_2047_id,
+            &[BodyPart {
+                section: "2".into(),
+                transfer_encoding: "base64".into(),
+                mime_type: "application/octet-stream".into(),
+                charset: None,
+                disposition: Some("attachment".into()),
+                filename: Some("=?UTF-8?B?d2lubWFpbC5kYXQ=?=".into()),
+                content_id: None,
+                octets: tnef_b64.len() as u32,
+                is_attachment: true,
+            }],
+        )
+        .unwrap();
+
+    let tnef_2231_raw = format!(
+        "From: a@example.com\r\nTo: alice@example.com\r\nSubject: Encoded TNEF 2231\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"t2\"\r\n\r\n\
+         --t2\r\nContent-Type: text/plain\r\n\r\nHi\r\n\
+         --t2\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename*=UTF-8''winmail.dat\r\nContent-Transfer-Encoding: base64\r\n\r\n{tnef_b64}\r\n\
+         --t2--\r\n"
+    )
+    .into_bytes();
+    let tnef_2231_id = seed_email_for_attachment_test(&store, &inbox, 954, &tnef_2231_raw, false);
+    store
+        .save_bodystructure(
+            tnef_2231_id,
+            &[BodyPart {
+                section: "2".into(),
+                transfer_encoding: "base64".into(),
+                mime_type: "application/octet-stream".into(),
+                charset: None,
+                disposition: Some("attachment".into()),
+                filename: Some("UTF-8''winmail.dat".into()),
+                content_id: None,
+                octets: tnef_b64.len() as u32,
+                is_attachment: true,
+            }],
+        )
+        .unwrap();
+
+    // 4. Non-encoded empty filename header uses default naming rules without raw fallback
+    let ics_bytes = b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
+    let empty_name_raw = format!(
+        "From: a@example.com\r\nTo: alice@example.com\r\nSubject: Empty Names\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"e\"\r\n\r\n\
+         --e\r\nContent-Type: text/calendar\r\nContent-Disposition: attachment; filename=\"\"\r\n\r\n{}\r\n\
+         --e\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{att_b64}\r\n\
+         --e--\r\n",
+        String::from_utf8_lossy(ics_bytes)
+    )
+    .into_bytes();
+    let empty_name_id = seed_email_for_attachment_test(&store, &inbox, 955, &empty_name_raw, false);
+    store
+        .save_bodystructure(
+            empty_name_id,
+            &[
+                BodyPart {
+                    section: "1".into(),
+                    transfer_encoding: "7bit".into(),
+                    mime_type: "text/calendar".into(),
+                    charset: None,
+                    disposition: Some("attachment".into()),
+                    filename: Some(String::new()),
+                    content_id: None,
+                    octets: ics_bytes.len() as u32,
+                    is_attachment: true,
+                },
+                BodyPart {
+                    section: "2".into(),
+                    transfer_encoding: "base64".into(),
+                    mime_type: "application/pdf".into(),
+                    charset: None,
+                    disposition: Some("attachment".into()),
+                    filename: Some(String::new()),
+                    content_id: None,
+                    octets: att_b64.len() as u32,
+                    is_attachment: true,
+                },
+            ],
+        )
+        .unwrap();
+
+    let messages = std::collections::HashMap::from([
+        (
+            951,
+            MockImapMessage {
+                raw: undecodable_raw,
+                bodystructure_reply: String::new(),
+                sections: std::collections::HashMap::new(),
+            },
+        ),
+        (
+            952,
+            MockImapMessage {
+                raw: rfc822_raw,
+                bodystructure_reply: String::new(),
+                sections: std::collections::HashMap::new(),
+            },
+        ),
+        (
+            953,
+            MockImapMessage {
+                raw: tnef_2047_raw,
+                bodystructure_reply: String::new(),
+                sections: std::collections::HashMap::new(),
+            },
+        ),
+        (
+            954,
+            MockImapMessage {
+                raw: tnef_2231_raw,
+                bodystructure_reply: String::new(),
+                sections: std::collections::HashMap::new(),
+            },
+        ),
+        (
+            955,
+            MockImapMessage {
+                raw: empty_name_raw,
+                bodystructure_reply: String::new(),
+                sections: std::collections::HashMap::from([
+                    ("1".to_owned(), ics_bytes.to_vec()),
+                    ("2".to_owned(), att_b64.as_bytes().to_vec()),
+                ]),
+            },
+        ),
+    ]);
+
+    let mut client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("intentional-fallbacks");
+
+    // Undecodable headers: single + bulk both fall back to raw and preserve bodystructure
+    let p_undec_single = save_attachment_with(&mut client, &store, undecodable_id, 0, &dir)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&p_undec_single).unwrap(), b"PDF-DATA");
+    assert!(store.bodystructure(undecodable_id).unwrap().is_some());
+
+    let p_undec_bulk =
+        save_attachments_with_cache_mode(&mut client, &store, undecodable_id, &[0, 1], &dir, false)
+            .await
+            .unwrap();
+    assert!(p_undec_bulk.iter().all(Result::is_ok));
+    assert!(store.bodystructure(undecodable_id).unwrap().is_some());
+
+    // Unnamed message/rfc822: single + bulk both fall back to raw and preserve bodystructure
+    let p_rfc822 = save_attachment_with(&mut client, &store, rfc822_id, 0, &dir)
+        .await
+        .unwrap();
+    assert!(std::path::Path::new(&p_rfc822).exists());
+    assert!(store.bodystructure(rfc822_id).unwrap().is_some());
+
+    let p_rfc822_bulk =
+        save_attachments_with_cache_mode(&mut client, &store, rfc822_id, &[0], &dir, false)
+            .await
+            .unwrap();
+    assert!(p_rfc822_bulk[0].is_ok());
+    assert!(store.bodystructure(rfc822_id).unwrap().is_some());
+
+    // Encoded TNEF filenames: both RFC 2047 and RFC 2231 trigger raw fallback and preserve bodystructure
+    let p_tnef_2047 = save_attachment_with(&mut client, &store, tnef_2047_id, 0, &dir)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&p_tnef_2047).unwrap(), b"TNEF-PAYLOAD");
+    assert!(store.bodystructure(tnef_2047_id).unwrap().is_some());
+
+    let p_tnef_2231_bulk =
+        save_attachments_with_cache_mode(&mut client, &store, tnef_2231_id, &[0], &dir, false)
+            .await
+            .unwrap();
+    assert_eq!(
+        std::fs::read(p_tnef_2231_bulk[0].as_ref().unwrap()).unwrap(),
+        b"TNEF-PAYLOAD"
+    );
+    assert!(store.bodystructure(tnef_2231_id).unwrap().is_some());
+
+    // Non-encoded empty filename headers use default names via selective section fetch (0 raw fetches)
+    let p_ics = save_attachment_with(&mut client, &store, empty_name_id, 0, &dir)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::path::Path::new(&p_ics)
+            .file_name()
+            .unwrap()
+            .to_string_lossy(),
+        "invite.ics"
+    );
+    let p_att2 = save_attachment_with(&mut client, &store, empty_name_id, 1, &dir)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::path::Path::new(&p_att2)
+            .file_name()
+            .unwrap()
+            .to_string_lossy(),
+        "attachment-2"
+    );
+    assert!(store.bodystructure(empty_name_id).unwrap().is_some());
+
+    let stats = client.finish().await;
+    assert_eq!(stats.raw_fetches, 6);
+    assert_eq!(stats.section_fetches, 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn save_attachment_evicts_stale_persisted_bodystructure_on_decoded_filename_or_index_mismatch()
+ {
+    let (store, _events, inbox, _) = setup_fake_sync();
+    let att_b64 = "QUNUVUFMLURBVEE="; // "ACTUAL-DATA"
+    let raw = format!(
+        "From: a@example.com\r\nTo: alice@example.com\r\nSubject: Stale BS\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"s\"\r\n\r\n\
+         --s\r\nContent-Type: text/plain\r\n\r\nBody\r\n\
+         --s\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"actual.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{att_b64}\r\n\
+         --s--\r\n"
+    )
+    .into_bytes();
+
+    // 1. Cached attachment filename ("actual.pdf") mismatches decoded persisted BODYSTRUCTURE filename ("stale.pdf")
+    let stale_name_id = seed_email_for_attachment_test(&store, &inbox, 956, &raw, true);
+    store
+        .save_bodystructure(
+            stale_name_id,
+            &[BodyPart {
+                section: "2".into(),
+                transfer_encoding: "base64".into(),
+                mime_type: "application/pdf".into(),
+                charset: None,
+                disposition: Some("attachment".into()),
+                filename: Some("=?UTF-8?B?c3RhbGUucGRm?=".into()), // "stale.pdf"
+                content_id: None,
+                octets: att_b64.len() as u32,
+                is_attachment: true,
+            }],
+        )
+        .unwrap();
+
+    // 2. Missing attachment index in stale persisted BODYSTRUCTURE during bulk export
+    let stale_index_id = seed_email_for_attachment_test(&store, &inbox, 957, &raw, false);
+    store
+        .save_bodystructure(
+            stale_index_id,
+            &[BodyPart {
+                section: "1".into(),
+                transfer_encoding: "7bit".into(),
+                mime_type: "text/plain".into(),
+                charset: Some("utf-8".into()),
+                disposition: None,
+                filename: None,
+                content_id: None,
+                octets: 4,
+                is_attachment: false,
+            }],
+        )
+        .unwrap();
+
+    let messages = std::collections::HashMap::from([
+        (
+            956,
+            MockImapMessage {
+                raw: raw.clone(),
+                bodystructure_reply: String::new(),
+                sections: std::collections::HashMap::new(),
+            },
+        ),
+        (
+            957,
+            MockImapMessage {
+                raw,
+                bodystructure_reply: String::new(),
+                sections: std::collections::HashMap::new(),
+            },
+        ),
+    ]);
+
+    let mut client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("stale-eviction");
+
+    let saved_single = save_attachment_with(&mut client, &store, stale_name_id, 0, &dir)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&saved_single).unwrap(), b"ACTUAL-DATA");
+    assert_eq!(
+        store.bodystructure(stale_name_id).unwrap(),
+        None,
+        "stale persisted BODYSTRUCTURE with decoded filename mismatch must be evicted"
+    );
+
+    let saved_bulk =
+        save_attachments_with_cache_mode(&mut client, &store, stale_index_id, &[0], &dir, false)
+            .await
+            .unwrap();
+    assert_eq!(
+        std::fs::read(saved_bulk[0].as_ref().unwrap()).unwrap(),
+        b"ACTUAL-DATA"
+    );
+    assert_eq!(
+        store.bodystructure(stale_index_id).unwrap(),
+        None,
+        "stale persisted BODYSTRUCTURE with missing attachment index must be evicted"
+    );
+
+    let stats = client.finish().await;
+    assert_eq!(stats.raw_fetches, 2);
+    assert_eq!(stats.section_fetches, 0);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
