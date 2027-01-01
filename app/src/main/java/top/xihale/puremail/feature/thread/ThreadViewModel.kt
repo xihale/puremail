@@ -11,6 +11,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -58,6 +59,7 @@ import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ThreadTriageAction {
     ARCHIVE,
@@ -262,6 +264,8 @@ class ThreadViewModel(
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
     initiallyActive: Boolean = true,
     bulkAttachmentExporter: BulkAttachmentExporter? = null,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val extractSearchableText: (RenderedBody) -> String = ::extractSearchableBodyText,
 ) : ViewModel() {
     private val resolvedBulkAttachmentExporter: BulkAttachmentExporter =
         bulkAttachmentExporter
@@ -302,6 +306,7 @@ class ThreadViewModel(
     val streamRules: StateFlow<List<StreamRule>> = mailRepository.streamRules
 
     private var allThreadEmails: List<EmailSummary> = emptyList()
+    private val searchableBodyTextCache = ConcurrentHashMap<String, String>()
     private var loadJob: Job? = null
     private var expandAllJob: Job? = null
     private var findIndexJob: Job? = null
@@ -419,6 +424,7 @@ class ThreadViewModel(
         loadJob?.cancel()
         expandAllJob?.cancel()
         findIndexJob?.cancel()
+        searchableBodyTextCache.clear()
         loadJob =
             viewModelScope.launch {
                 _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
@@ -689,6 +695,48 @@ class ThreadViewModel(
         }
     }
 
+    private fun countCachedBodyFindMatches(
+        emailId: String,
+        body: RenderedBody,
+        query: String,
+    ): Int {
+        if (query.isBlank()) return 0
+        val searchable = searchableBodyTextCache.computeIfAbsent(emailId) { extractSearchableText(body) }
+        if (searchable.isEmpty()) return 0
+        return findMatchRanges(searchable, query).size
+    }
+
+    private fun launchSingleEmailFindRecount(
+        emailId: String,
+        body: RenderedBody,
+        query: String,
+    ) {
+        viewModelScope.launch {
+            if (_uiState.value.findQuery != query) return@launch
+            val count =
+                withContext(defaultDispatcher) {
+                    countCachedBodyFindMatches(emailId, body, query)
+                }
+            _uiState.update { state ->
+                if (state.findQuery != query) {
+                    state
+                } else {
+                    val nextCounts =
+                        if (count > 0) {
+                            state.findMatchCounts + (emailId to count)
+                        } else {
+                            state.findMatchCounts - emailId
+                        }
+                    if (nextCounts == state.findMatchCounts) {
+                        state
+                    } else {
+                        state.copy(findMatchCounts = nextCounts)
+                    }
+                }
+            }
+        }
+    }
+
     private fun reindexThreadFind(query: String) {
         findIndexJob?.cancel()
         if (query.isBlank()) return
@@ -698,21 +746,35 @@ class ThreadViewModel(
 
         findIndexJob =
             viewModelScope.launch {
-                val initialCounts =
-                    withContext(ioDispatcher) {
-                        buildMap {
-                            for (email in emails) {
+                val (initialCounts, resolvedEmailIds) =
+                    withContext(defaultDispatcher) {
+                        val counts = mutableMapOf<String, Int>()
+                        val resolved = mutableSetOf<String>()
+                        for (email in emails) {
+                            val cachedText = searchableBodyTextCache[email.id]
+                            if (cachedText != null) {
+                                resolved.add(email.id)
+                                if (cachedText.isNotEmpty()) {
+                                    val count = findMatchRanges(cachedText, query).size
+                                    if (count > 0) {
+                                        counts[email.id] = count
+                                    }
+                                }
+                            } else {
                                 val body = snapshot.bodies[email.id] ?: mailRepository.cachedBody(email.id)
                                 if (body != null) {
-                                    val count = countBodyFindMatches(body, query)
+                                    resolved.add(email.id)
+                                    val count = countCachedBodyFindMatches(email.id, body, query)
                                     if (count > 0) {
-                                        put(email.id, count)
+                                        counts[email.id] = count
                                     }
                                 }
                             }
                         }
+                        counts.toMap() to resolved.toSet()
                     }
-                if (_uiState.value.findQuery != query) return@launch
+                val current = _uiState.value
+                if (current.findQuery != query) return@launch
                 if (initialCounts.isNotEmpty()) {
                     _uiState.update { state ->
                         if (state.findQuery != query) {
@@ -725,42 +787,43 @@ class ThreadViewModel(
 
                 val missingEmails =
                     emails.filter { email ->
-                        val current = _uiState.value
-                        email.id !in current.bodies && email.id !in current.loadingBodyIds
+                        val latest = _uiState.value
+                        email.id !in resolvedEmailIds &&
+                            email.id !in latest.bodies &&
+                            email.id !in latest.loadingBodyIds
                     }
                 if (missingEmails.isEmpty()) return@launch
 
-                val fallbackSubject = snapshot.latestEmail?.subject
                 val semaphore = Semaphore(PRINT_BODY_LOAD_PARALLELISM)
-                coroutineScope {
-                    missingEmails.forEach { email ->
-                        launch {
-                            semaphore.withPermit {
-                                if (_uiState.value.findQuery != query) return@withPermit
-                                val loadedBody =
-                                    loadBodyForFindSuspend(
-                                        emailId = email.id,
-                                        emailSubject = email.subject?.takeIf { it.isNotBlank() } ?: fallbackSubject,
-                                    ) ?: return@withPermit
-                                if (_uiState.value.findQuery != query) return@withPermit
-                                val count =
-                                    withContext(ioDispatcher) {
-                                        countBodyFindMatches(loadedBody, query)
+                for (batch in missingEmails.chunked(FIND_BACKGROUND_BATCH_SIZE)) {
+                    if (_uiState.value.findQuery != query) return@launch
+                    val batchCounts =
+                        coroutineScope {
+                            batch
+                                .map { email ->
+                                    async {
+                                        semaphore.withPermit {
+                                            if (_uiState.value.findQuery != query) return@withPermit null
+                                            val loadedBody = loadBodyForFindSuspend(email.id) ?: return@withPermit null
+                                            if (_uiState.value.findQuery != query) return@withPermit null
+                                            val count =
+                                                withContext(defaultDispatcher) {
+                                                    countCachedBodyFindMatches(email.id, loadedBody, query)
+                                                }
+                                            if (count > 0) email.id to count else null
+                                        }
                                     }
-                                if (_uiState.value.findQuery != query) return@withPermit
-                                _uiState.update { state ->
-                                    if (state.findQuery != query) {
-                                        state
-                                    } else {
-                                        val nextCounts =
-                                            if (count > 0) {
-                                                state.findMatchCounts + (email.id to count)
-                                            } else {
-                                                state.findMatchCounts - email.id
-                                            }
-                                        state.copy(findMatchCounts = nextCounts)
-                                    }
-                                }
+                                }.awaitAll()
+                                .filterNotNull()
+                                .toMap()
+                        }
+                    if (_uiState.value.findQuery != query) return@launch
+                    if (batchCounts.isNotEmpty()) {
+                        _uiState.update { state ->
+                            if (state.findQuery != query) {
+                                state
+                            } else {
+                                state.copy(findMatchCounts = state.findMatchCounts + batchCounts)
                             }
                         }
                     }
@@ -768,26 +831,16 @@ class ThreadViewModel(
             }
     }
 
-    private suspend fun loadBodyForFindSuspend(
-        emailId: String,
-        emailSubject: String?,
-    ): RenderedBody? {
+    private suspend fun loadBodyForFindSuspend(emailId: String): RenderedBody? {
         _uiState.value.bodies[emailId]?.let { return it }
+        mailRepository.cachedBody(emailId)?.let { return it }
         if (emailId in _uiState.value.loadingBodyIds) return null
         return try {
-            val (body, meta) =
-                withTimeout(BODY_LOAD_TIMEOUT_MS) {
-                    withContext(ioDispatcher) {
-                        fetchPreparedBody(emailId, emailSubject)
-                    }
+            withTimeout(BODY_LOAD_TIMEOUT_MS) {
+                withContext(ioDispatcher) {
+                    mailRepository.body(emailId)
                 }
-            _uiState.update { state ->
-                state.copy(
-                    bodies = state.bodies + (emailId to body),
-                    bodyMeta = state.bodyMeta + (emailId to meta),
-                )
             }
-            body
         } catch (err: CancellationException) {
             throw err
         } catch (err: Throwable) {
@@ -917,21 +970,49 @@ class ThreadViewModel(
                         fetchPreparedBody(emailId, emailSubject)
                     }
                 }
-            _uiState.update {
-                val updatedCounts =
-                    if (it.findQuery.isNotBlank()) {
-                        val count = countBodyFindMatches(body, it.findQuery)
-                        if (count > 0) it.findMatchCounts + (emailId to count) else it.findMatchCounts - emailId
-                    } else {
-                        it.findMatchCounts
+            val queryAtLoad = _uiState.value.findQuery
+            val precomputedCount =
+                if (queryAtLoad.isNotBlank()) {
+                    withContext(defaultDispatcher) {
+                        countCachedBodyFindMatches(emailId, body, queryAtLoad)
                     }
-                it.copy(
-                    bodies = it.bodies + (emailId to body),
-                    bodyMeta = it.bodyMeta + (emailId to meta),
-                    loadingBodyIds = it.loadingBodyIds - emailId,
-                    bodyErrors = it.bodyErrors - emailId,
+                } else {
+                    null
+                }
+            var queryChangedDuringLoad: String? = null
+            _uiState.update { state ->
+                queryChangedDuringLoad = null
+                val currentQuery = state.findQuery
+                val updatedCounts =
+                    when {
+                        currentQuery.isBlank() -> {
+                            state.findMatchCounts
+                        }
+
+                        currentQuery == queryAtLoad && precomputedCount != null -> {
+                            if (precomputedCount > 0) {
+                                state.findMatchCounts + (emailId to precomputedCount)
+                            } else {
+                                state.findMatchCounts - emailId
+                            }
+                        }
+
+                        else -> {
+                            queryChangedDuringLoad = currentQuery
+                            state.findMatchCounts
+                        }
+                    }
+                state.copy(
+                    bodies = state.bodies + (emailId to body),
+                    bodyMeta = state.bodyMeta + (emailId to meta),
+                    loadingBodyIds = state.loadingBodyIds - emailId,
+                    bodyErrors = state.bodyErrors - emailId,
                     findMatchCounts = updatedCounts,
                 )
+            }
+            val changedQuery = queryChangedDuringLoad
+            if (!changedQuery.isNullOrBlank()) {
+                launchSingleEmailFindRecount(emailId = emailId, body = body, query = changedQuery)
             }
         } catch (_: TimeoutCancellationException) {
             Log.w(TAG, "Timed out loading body for emailId=$emailId after ${BODY_LOAD_TIMEOUT_MS}ms")
@@ -2028,6 +2109,7 @@ class ThreadViewModel(
         private const val TAG = "ThreadViewModel"
         const val BODY_LOAD_TIMEOUT_MS: Long = 15_000L
         const val PRINT_BODY_LOAD_PARALLELISM: Int = 4
+        private const val FIND_BACKGROUND_BATCH_SIZE: Int = 8
         const val MAX_AUTO_EXPANDED_UNREAD: Int = 5
         const val MIN_FOLDED_READ_RUN: Int = 3
 
